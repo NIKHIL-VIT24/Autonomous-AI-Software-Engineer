@@ -1,0 +1,18 @@
+{
+  "project_id": "01c983b5",
+  "opt_id": "33a45bd6164c4b49bc5ac072821f5c52",
+  "files": [
+    {
+      "path": "sms.py",
+      "original_sha256": "1f2f0c012ddf1759a486780ebd556742c57b15d1e40f927ed60d251ed04dfc1f",
+      "applied_sha256": "02db0920af404804d070d1967a2160318bafda65e2670323ae27d1224326aaf3"
+    }
+  ],
+  "rolled_back": false,
+  "verification": {
+    "status": "unavailable",
+    "return_code": null,
+    "timed_out": false,
+    "message": "No project tests directory was found; verification was not run."
+  }
+}

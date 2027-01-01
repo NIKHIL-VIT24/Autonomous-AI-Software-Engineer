@@ -14,7 +14,13 @@ def main():
     
     while True:
         print_menu()
-        choice = input("Enter your choice (1-6): ").strip()
+        try:
+            raw_choice = input("Enter your choice (1-6): ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting Student Management System. Goodbye!")
+            break
+            
+        choice = raw_choice.strip()
         
         try:
             if choice == '1':
@@ -68,6 +74,9 @@ def main():
                 print("Invalid choice. Please enter a number between 1 and 6.")
         except (ValueError, KeyError) as e:
             print(f"Error: {e}")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting Student Management System. Goodbye!")
+            break
         except Exception as e:
             print(f"An unexpected error occurred: {e}")
 

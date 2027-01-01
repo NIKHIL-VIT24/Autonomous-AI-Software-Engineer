@@ -14,10 +14,14 @@ class StudentManagementSystem:
         return student
 
     def view_student(self, student_id: str) -> Student:
-        cleaned_id = Student.validate_id(student_id)
-        if cleaned_id not in self.students:
-            raise KeyError(f"Student with ID '{cleaned_id}' not found.")
-        return self.students[cleaned_id]
+        cleaned_id = student_id.strip() if isinstance(student_id, str) else student_id
+        student = self.students.get(cleaned_id)
+        if student is None:
+            cleaned_id = Student.validate_id(student_id)
+            student = self.students.get(cleaned_id)
+            if student is None:
+                raise KeyError(f"Student with ID '{cleaned_id}' not found.")
+        return student
 
     def view_all_students(self) -> list:
         return list(self.students.values())
@@ -37,8 +41,10 @@ class StudentManagementSystem:
         return student
 
     def delete_student(self, student_id: str) -> bool:
-        cleaned_id = Student.validate_id(student_id)
+        cleaned_id = student_id.strip() if isinstance(student_id, str) else student_id
         if cleaned_id not in self.students:
-            raise KeyError(f"Student with ID '{cleaned_id}' not found.")
+            cleaned_id = Student.validate_id(student_id)
+            if cleaned_id not in self.students:
+                raise KeyError(f"Student with ID '{cleaned_id}' not found.")
         del self.students[cleaned_id]
         return True

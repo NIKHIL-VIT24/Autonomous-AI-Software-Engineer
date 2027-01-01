@@ -1,0 +1,20 @@
+{
+  "project_id": "01c983b5",
+  "repair_id": "04349f032b964f0a92a1e7fb404efdb3",
+  "files": [
+    {
+      "path": "main.py",
+      "original_sha256": "8c02601b88dabac1be893650d60b183a4faddd435f82beb4c275b01de436a580",
+      "applied_sha256": "891dc36cd91f2777f3840a18774e7d63e26e0d2253f726471a1135a32756713d"
+    }
+  ],
+  "verification": {
+    "status": "unavailable",
+    "return_code": null,
+    "timed_out": false,
+    "message": "No project tests directory was found; verification was not run."
+  },
+  "rollback": {
+    "status": "not_started"
+  }
+}
