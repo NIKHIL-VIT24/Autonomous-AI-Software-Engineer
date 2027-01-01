@@ -1,5 +1,6 @@
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard" },
+  { id: "autonomous_workflow", label: "Autonomous Workflow" },
   { id: "repositories", label: "Repositories" },
   { id: "tasks", label: "Tasks" },
   { id: "code_review", label: "Code Reviews" },

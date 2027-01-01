@@ -10,6 +10,7 @@ import RepairVerificationCard from "./components/repair/RepairVerificationCard";
 import RepositoriesPage from "./components/pages/RepositoriesPage";
 import TasksPage from "./components/pages/TasksPage";
 import SettingsPage from "./components/pages/SettingsPage";
+import AutonomousWorkflowPanel from "./components/orchestrator/AutonomousWorkflowPanel";
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("Checking...");
@@ -1537,6 +1538,7 @@ function App() {
 
   const viewMeta = {
     dashboard: { title: "Dashboard", subtitle: "Welcome to your AI software engineering workspace." },
+    autonomous_workflow: { title: "Autonomous Workflow", subtitle: "Run the end-to-end approval-gated engineering loop from task to GitHub PR readiness." },
     repositories: { title: "Repositories", subtitle: "Manage local generated projects and analyze connected GitHub repositories." },
     tasks: { title: "Tasks & Plans", subtitle: "Review session activity and saved owner-scoped GitHub issue plans." },
     code_review: { title: "AI Code Review", subtitle: "Analyze your generated projects with AI and inspect evidence-verified findings." },
@@ -2762,6 +2764,14 @@ function App() {
               />
             )}
           </section>
+        )}
+
+        {activeView === "autonomous_workflow" && (
+          <AutonomousWorkflowPanel
+            selectedProject={selectedProject}
+            onNavigate={selectView}
+            onRecordActivity={recordActivity}
+          />
         )}
 
         {activeView === "repositories" && (

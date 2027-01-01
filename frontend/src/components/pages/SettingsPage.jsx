@@ -3,6 +3,7 @@ import { API_URL, apiJson } from "../../services/api";
 
 export default function SettingsPage({ backendStatus, githubAuth, onDisconnectGithub }) {
   const [aiStatus, setAiStatus] = useState(null);
+  const [readiness, setReadiness] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -10,8 +11,12 @@ export default function SettingsPage({ backendStatus, githubAuth, onDisconnectGi
     setLoading(true);
     setError("");
     try {
-      const data = await apiJson("/ai/status", { cache: "no-store" });
-      setAiStatus(data);
+      const [aiData, readyData] = await Promise.all([
+        apiJson("/ai/status", { cache: "no-store" }),
+        apiJson("/ready", { cache: "no-store" }),
+      ]);
+      setAiStatus(aiData);
+      setReadiness(readyData);
     } catch (err) {
       setError(err.message || "Could not fetch AI configuration status.");
     } finally {
@@ -21,10 +26,14 @@ export default function SettingsPage({ backendStatus, githubAuth, onDisconnectGi
 
   useEffect(() => {
     let cancelled = false;
-    apiJson("/ai/status", { cache: "no-store" })
-      .then((data) => {
+    Promise.all([
+      apiJson("/ai/status", { cache: "no-store" }),
+      apiJson("/ready", { cache: "no-store" }),
+    ])
+      .then(([aiData, readyData]) => {
         if (!cancelled) {
-          setAiStatus(data);
+          setAiStatus(aiData);
+          setReadiness(readyData);
           setError("");
         }
       })
@@ -104,13 +113,24 @@ export default function SettingsPage({ backendStatus, githubAuth, onDisconnectGi
       </section>
 
       <section className="welcome">
-        <h2>Runtime Security Notice</h2>
-        <p>
-          Generated Python projects and unit tests execute using a stripped environment allowlist
-          (<code>safe_subprocess_env</code>) that blocks secret leakage (<code>GEMINI_API_KEY</code>,
-          GitHub secrets, encryption keys). Containerized Docker sandboxing and persistent user-configurable
-          settings endpoints are scheduled for later phases.
-        </p>
+        <h2>Execution Isolation Status</h2>
+        {readiness?.isolation ? (
+          <>
+            <p>
+              <strong>Active mode:</strong>{" "}
+              <code>{readiness.isolation.active_isolation_mode}</code>{" "}
+              ({readiness.isolation.sandboxed ? "Container sandboxed" : "NOT sandboxed — host subprocess fallback"})
+            </p>
+            {readiness.isolation.warning && (
+              <p className="run-security-note">{readiness.isolation.warning}</p>
+            )}
+          </>
+        ) : (
+          <p>
+            Generated Python projects and unit tests execute using a stripped environment allowlist
+            (<code>safe_subprocess_env</code>) that blocks secret leakage.
+          </p>
+        )}
       </section>
     </>
   );
