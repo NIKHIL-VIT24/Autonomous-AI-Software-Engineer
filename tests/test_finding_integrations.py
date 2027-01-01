@@ -11,8 +11,10 @@ def test_code_review_response_has_empty_canonical_list_for_prose_report(tmp_path
     (project / "main.py").write_text("print('hello')\n", encoding="utf-8")
     monkeypatch.setattr(code_review, "normalize_project_id", lambda value: value.lower())
     monkeypatch.setattr(code_review, "find_project", lambda value: project)
+    from backend import ai_client
+
     monkeypatch.setattr(
-        code_review.client.models,
+        ai_client,
         "generate_content",
         lambda **kwargs: SimpleNamespace(text="A prose review without structured evidence."),
     )

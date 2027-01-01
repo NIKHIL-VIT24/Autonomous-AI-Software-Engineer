@@ -7,8 +7,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from google import genai
 from google.genai import types
+from . import ai_client
 from .project_store import (
     enumerate_project_files,
     normalize_project_id,
@@ -25,17 +25,6 @@ router = APIRouter()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 GENERATED_PROJECTS_DIR = BASE_DIR / "generated_projects"
-
-MODEL_NAME = "gemini-3.5-flash-lite"
-
-api_key = os.getenv("GEMINI_API_KEY")
-
-if not api_key:
-    from dotenv import load_dotenv
-    load_dotenv(BASE_DIR / ".env")
-    api_key = os.getenv("GEMINI_API_KEY")
-
-client = genai.Client(api_key=api_key) if api_key else None
 
 
 # ==========================================
@@ -112,12 +101,6 @@ def read_project_files(project_dir: Path):
 
 def generate_documentation(project_name, project_files):
 
-    if not client:
-        raise HTTPException(
-            status_code=500,
-            detail="Gemini API key is not configured."
-        )
-
     prompt = f"""
 You are a professional technical documentation engineer.
 
@@ -153,8 +136,7 @@ IMPORTANT:
 """
 
     try:
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = ai_client.generate_content(
             contents=prompt,
             config=types.GenerateContentConfig(
                 temperature=0.3
@@ -182,6 +164,9 @@ IMPORTANT:
         )
 
         return documentation.strip()
+
+    except ai_client.AIConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
     except HTTPException:
         raise

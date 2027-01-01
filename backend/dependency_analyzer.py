@@ -1,5 +1,6 @@
 
 import ast
+import asyncio
 import json
 import re
 import sys
@@ -380,7 +381,7 @@ async def analyze_project_dependencies(
     requirements_file = project_dir / "requirements.txt"
 
     try:
-        declared, undeclared = analyze_dependencies(project_dir)
+        declared, undeclared = await asyncio.to_thread(analyze_dependencies, project_dir)
 
     except Exception as error:
 

@@ -12,8 +12,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from google import genai
 from google.genai import types
+
+from . import ai_client
 
 from .auto_repair import router as auto_repair_router
 from .project_runner import router as project_runner_router
@@ -58,16 +59,9 @@ from .project_store import (
 
 load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY")
-
-if not api_key:
-    raise RuntimeError(
-        "GEMINI_API_KEY is missing from the .env file"
-    )
-
-client = genai.Client(api_key=api_key)
-
-MODEL_NAME = "gemini-3.5-flash-lite"
+# Gemini is initialized lazily via backend.ai_client so non-AI routes
+# (including GitHub authentication and repository listing) work without
+# requiring GEMINI_API_KEY at application startup.
 
 
 # ==========================================
@@ -185,6 +179,12 @@ def health_check():
     }
 
 
+@app.get("/ai/status")
+def ai_status():
+    """Return safe, non-secret Gemini AI configuration metadata."""
+    return ai_client.get_status()
+
+
 # ==========================================
 # 7. AI CODE GENERATION
 # ==========================================
@@ -194,8 +194,7 @@ async def create_task(request: TaskRequest):
 
     try:
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = await ai_client.generate_content_async(
             contents=request.task,
             config=types.GenerateContentConfig(
                 system_instruction=(
@@ -218,6 +217,9 @@ async def create_task(request: TaskRequest):
             "response": response.text
         }
 
+    except ai_client.AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
     except Exception as exc:
 
         print("\n========== GEMINI API ERROR ==========")
@@ -239,8 +241,7 @@ async def create_plan(request: TaskRequest):
 
     try:
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = await ai_client.generate_content_async(
             contents=request.task,
             config=types.GenerateContentConfig(
                 system_instruction=(
@@ -276,6 +277,9 @@ async def create_plan(request: TaskRequest):
             "status": "planned",
             "plan": response.text
         }
+
+    except ai_client.AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     except Exception as exc:
 
@@ -319,8 +323,7 @@ async def generate_project(request: TaskRequest):
     try:
 
         # Ask Gemini to generate a complete project
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = await ai_client.generate_content_async(
             contents=request.task,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -499,6 +502,10 @@ async def generate_project(request: TaskRequest):
             "files_created": created_files,
             "total_files": len(created_files)
         }
+
+    except ai_client.AIConfigurationError as exc:
+        _cleanup_incomplete_project(project_dir, output_root)
+        raise HTTPException(status_code=503, detail=str(exc))
 
     except HTTPException:
         _cleanup_incomplete_project(project_dir, output_root)
@@ -694,8 +701,7 @@ the project and suggesting corrections.
 """
 
     try:
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = await ai_client.generate_content_async(
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=(
@@ -716,6 +722,9 @@ the project and suggesting corrections.
             "files_modified": False,
             "message": "Debug analysis completed. No project files were changed."
         }
+
+    except ai_client.AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     except Exception as exc:
         print("\n========== AI DEBUGGER ERROR ==========")

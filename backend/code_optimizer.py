@@ -7,12 +7,11 @@ import uuid
 
 from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from google import genai
 from google.genai import types
+from . import ai_client
 from .project_store import (
     enumerate_project_files,
     normalize_project_id,
@@ -27,37 +26,7 @@ from .project_store import (
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(BASE_DIR / ".env")
-
 GENERATED_PROJECTS_DIR = BASE_DIR / "generated_projects"
-
-MODEL_NAME = "gemini-3.5-flash-lite"
-
-api_key = os.getenv("GEMINI_API_KEY")
-
-
-client = (
-    genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(
-            retry_options=types.HttpRetryOptions(
-                initial_delay=1.0,
-                attempts=5,
-                http_status_codes=[
-                    408,
-                    429,
-                    500,
-                    502,
-                    503,
-                    504
-                ]
-            ),
-            timeout=120 * 1000
-        )
-    )
-    if api_key
-    else None
-)
 
 
 router = APIRouter()
@@ -262,12 +231,6 @@ def filter_meaningful_changes(source_files, optimized_files):
 
 def optimize_project(source_files):
 
-    if not client:
-        raise HTTPException(
-            status_code=500,
-            detail="Gemini API key is not configured."
-        )
-
     prompt = f"""
 You are a senior software performance engineer.
 
@@ -310,8 +273,7 @@ IMPORTANT:
 
     try:
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = ai_client.generate_content(
             contents=prompt,
             config=types.GenerateContentConfig(
                 temperature=0.2,
@@ -353,6 +315,9 @@ IMPORTANT:
             )
 
         return analysis, optimized_files
+
+    except ai_client.AIConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
     except HTTPException:
         raise

@@ -1,4 +1,5 @@
 
+import asyncio
 import os
 import re
 import sys
@@ -9,11 +10,10 @@ import xml.etree.ElementTree as ET
 
 from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from google import genai
 from google.genai import types
+from . import ai_client
 from .project_store import (
     enumerate_project_files,
     normalize_project_id,
@@ -28,20 +28,9 @@ from .findings import deduplicate_findings
 # 1. CONFIGURATION
 # ==========================================
 
-load_dotenv()
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 GENERATED_PROJECTS_DIR = BASE_DIR / "generated_projects"
-
-MODEL_NAME = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3.5-flash-lite"
-)
-
-api_key = os.getenv("GEMINI_API_KEY")
-
-client = genai.Client(api_key=api_key) if api_key else None
 
 router = APIRouter()
 
@@ -160,11 +149,6 @@ def extract_json_response(response_text: str) -> dict:
 
 def generate_test_content(source_code: str) -> dict:
 
-    if client is None:
-        raise ValueError(
-            "GEMINI_API_KEY is missing from the .env file."
-        )
-
     prompt = f"""
 You are an expert Python software testing engineer.
 
@@ -205,8 +189,7 @@ PROJECT SOURCE CODE:
 {source_code}
 """
 
-    response = client.models.generate_content(
-        model=MODEL_NAME,
+    response = ai_client.generate_content(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -488,7 +471,8 @@ async def generate_unit_tests(
             project_dir
         )
 
-        generated, test_files = generate_valid_tests(
+        generated, test_files = await asyncio.to_thread(
+            generate_valid_tests,
             source_code
         )
 
@@ -729,7 +713,8 @@ async def run_unit_tests(
 
     try:
 
-        process = subprocess.run(
+        process = await asyncio.to_thread(
+            subprocess.run,
             command,
             cwd=str(project_dir),
             capture_output=True,

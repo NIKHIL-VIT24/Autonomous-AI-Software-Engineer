@@ -10,11 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from google import genai
 from google.genai import types
+from . import ai_client
 from .code_review import CodeReviewRequest, review_project
 from .project_store import (
     directory_tree_contains_link,
@@ -36,10 +35,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 PROJECTS_DIR = BASE_DIR / "generated_projects"
 BACKUPS_DIR = BASE_DIR / "repair_backups"
 PREVIEWS_DIR = BASE_DIR / "repair_previews"
-
-load_dotenv(BASE_DIR / ".env")
-
-MODEL_NAME = "gemini-3.5-flash-lite"
 
 MAX_SOURCE_SIZE = 100_000
 MAX_FILE_SIZE = 200_000
@@ -512,19 +507,7 @@ IMPORTANT RULES:
 
     try:
 
-        api_key = os.getenv("GEMINI_API_KEY")
-
-        if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is missing."
-            )
-
-        client = genai.Client(
-            api_key=api_key
-        )
-
-        response = client.models.generate_content(
-            model=MODEL_NAME,
+        response = ai_client.generate_content(
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -699,6 +682,9 @@ IMPORTANT RULES:
                 )
             )
         }
+
+    except ai_client.AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     except Exception as exc:
 

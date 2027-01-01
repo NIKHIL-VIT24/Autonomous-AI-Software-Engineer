@@ -9,10 +9,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from google.genai import types
 
+from . import ai_client
 from .code_review import (
-    MODEL_NAME,
     CodeReviewRequest,
-    client as gemini_client,
     review_project,
 )
 from .security_scanner import (
@@ -144,8 +143,7 @@ def generate_recommendations(health_checks):
         + json.dumps(health_checks, ensure_ascii=False)
     )
 
-    response = gemini_client.models.generate_content(
-        model=MODEL_NAME,
+    response = ai_client.generate_content(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -198,6 +196,80 @@ def generate_recommendations(health_checks):
         recommendations.append(normalized)
 
     return recommendations
+
+
+def calculate_health_score(health_checks: dict) -> dict:
+    """Compute a deterministic weighted score from completed structured checks."""
+    review_check = health_checks.get("code_review") or {}
+    review_result = review_check.get("result") if isinstance(review_check.get("result"), dict) else {}
+    raw_review_score = review_result.get("score")
+    review_score = (
+        float(raw_review_score)
+        if review_check.get("status") == "completed"
+        and not isinstance(raw_review_score, bool)
+        and isinstance(raw_review_score, (int, float))
+        and 0 <= raw_review_score <= 100
+        else None
+    )
+
+    test_check = health_checks.get("testing") or {}
+    test_result = test_check.get("result") if isinstance(test_check.get("result"), dict) else {}
+    total_tests = test_result.get("total_tests")
+    passed_tests = test_result.get("passed")
+    testing_score = (
+        (passed_tests / total_tests) * 100
+        if test_check.get("status") == "completed"
+        and not isinstance(total_tests, bool)
+        and isinstance(total_tests, (int, float))
+        and total_tests > 0
+        and not isinstance(passed_tests, bool)
+        and isinstance(passed_tests, (int, float))
+        else None
+    )
+
+    sec_check = health_checks.get("security") or {}
+    sec_result = sec_check.get("result") if isinstance(sec_check.get("result"), dict) else {}
+    high, medium, low = sec_result.get("high"), sec_result.get("medium"), sec_result.get("low")
+    security_score = (
+        max(0.0, 100.0 - high * 30.0 - medium * 15.0 - low * 5.0)
+        if sec_check.get("status") == "completed"
+        and all(not isinstance(v, bool) and isinstance(v, (int, float)) for v in (high, medium, low))
+        else None
+    )
+
+    dep_check = health_checks.get("dependencies") or {}
+    dep_result = dep_check.get("result") if isinstance(dep_check.get("result"), dict) else {}
+    undeclared = dep_result.get("total_imports_not_declared")
+    dependency_score = (
+        max(0.0, 100.0 - undeclared * 20.0)
+        if dep_check.get("status") == "completed"
+        and not isinstance(undeclared, bool)
+        and isinstance(undeclared, (int, float))
+        else None
+    )
+
+    breakdown = {
+        "codeReview": review_score,
+        "testing": testing_score,
+        "security": security_score,
+        "dependencies": dependency_score,
+    }
+    if not all(value is not None for value in breakdown.values()):
+        return {"complete": False, "score": None, "category": None, "breakdown": breakdown}
+
+    score = round(
+        review_score * 0.4
+        + testing_score * 0.3
+        + security_score * 0.2
+        + dependency_score * 0.1
+    )
+    category = (
+        "Excellent" if score >= 90
+        else "Good" if score >= 75
+        else "Needs Improvement" if score >= 60
+        else "Critical"
+    )
+    return {"complete": True, "score": score, "category": category, "breakdown": breakdown}
 
 
 @router.post("/project-health")
@@ -317,6 +389,7 @@ async def project_health(request: ProjectHealthRequest):
         "project_name": project_folder.name,
 
         "health_checks": health_checks,
+        "health_score": calculate_health_score(health_checks),
         "findings": findings,
         "recommendations": recommendations,
         "recommendation_status": recommendation_status,
