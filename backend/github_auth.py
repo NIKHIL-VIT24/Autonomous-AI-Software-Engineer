@@ -352,11 +352,12 @@ async def require_github_session(request: Request) -> AuthenticatedGitHubSession
     )
 
 
-async def _acquire_auth_operation(store: AuthStore) -> None:
+async def _acquire_auth_operation(store: AuthStore) -> str:
     deadline = time.monotonic() + REFRESH_WAIT_SECONDS
     while time.monotonic() < deadline:
-        if store.acquire_auth_operation():
-            return
+        owner_token = store.acquire_auth_operation()
+        if owner_token:
+            return owner_token
         await asyncio.sleep(0.05)
     raise HTTPException(status_code=503, detail="Another GitHub authentication change is in progress.")
 
@@ -517,7 +518,7 @@ async def github_callback(request: Request):
     if verifier is None:
         return callback_error(400, "GitHub authentication state expired or was already used.")
 
-    await _acquire_auth_operation(store)
+    lock_token = await _acquire_auth_operation(store)
     try:
         token_data = await asyncio.to_thread(_exchange_code, code, verifier, config)
         access_token = token_data.get("access_token")
@@ -546,6 +547,8 @@ async def github_callback(request: Request):
         csrf_token = secrets.token_urlsafe(32)
         access_expires_at = _expiry(token_data, "expires_in", now)
         refresh_expires_at = _expiry(token_data, "refresh_token_expires_in", now)
+        if not store.is_auth_operation_owner(lock_token):
+            raise HTTPException(status_code=503, detail="Authentication operation lock expired; retry login.")
         store.create_session(
             session_id=session_id,
             csrf_token=csrf_token,
@@ -566,7 +569,7 @@ async def github_callback(request: Request):
     except (GitHubAuthError, AuthStoreError, HTTPException):
         return callback_error(502, "GitHub authentication could not be completed.")
     finally:
-        store.release_auth_operation()
+        store.release_auth_operation(lock_token)
 
 
 @router.get("/status")
@@ -624,7 +627,7 @@ async def github_disconnect(request: Request):
     if not csrf_token or not hmac.compare_digest(_hash(csrf_token), session["csrf_hash"]):
         raise HTTPException(status_code=403, detail="CSRF validation failed.")
 
-    await _acquire_auth_operation(store)
+    lock_token = await _acquire_auth_operation(store)
     remote_revoked = False
     try:
         remote_revoke_attempted = store.count_sessions_for_user(session["github_user_id"]) <= 1
@@ -644,9 +647,11 @@ async def github_disconnect(request: Request):
                 remote_revoked = True
             except (GitHubAuthError, HTTPException):
                 remote_revoked = False
+        if not store.is_auth_operation_owner(lock_token):
+            raise HTTPException(status_code=503, detail="Authentication operation lock expired; retry disconnect.")
         store.delete_session(session_id)
     finally:
-        store.release_auth_operation()
+        store.release_auth_operation(lock_token)
     response = JSONResponse({"disconnected": True, "remote_revoked": remote_revoked,
                              "remote_revoke_attempted": remote_revoke_attempted})
     _clear_session_cookie(response)

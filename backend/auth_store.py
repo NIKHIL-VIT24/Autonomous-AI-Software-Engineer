@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -173,9 +174,11 @@ class AuthStore:
                 );
                 CREATE TABLE IF NOT EXISTS auth_operation_lock (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
-                    lock_until INTEGER NOT NULL DEFAULT 0
+                    lock_until INTEGER NOT NULL DEFAULT 0,
+                    owner_token TEXT,
+                    fencing_token INTEGER NOT NULL DEFAULT 0
                 );
-                INSERT OR IGNORE INTO auth_operation_lock(id, lock_until) VALUES (1, 0);
+                INSERT OR IGNORE INTO auth_operation_lock(id, lock_until, owner_token, fencing_token) VALUES (1, 0, NULL, 0);
                 CREATE TABLE IF NOT EXISTS auth_login_limits (
                     client_hash TEXT NOT NULL,
                     window_start INTEGER NOT NULL,
@@ -240,8 +243,65 @@ class AuthStore:
                 );
                 CREATE INDEX IF NOT EXISTS github_code_changes_owner_idx
                     ON github_code_changes(owner_github_user_id, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS github_branch_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    owner_github_user_id TEXT NOT NULL,
+                    repository_id INTEGER NOT NULL CHECK (repository_id > 0),
+                    branch_name TEXT NOT NULL,
+                    base_branch TEXT NOT NULL,
+                    base_commit_sha TEXT,
+                    status TEXT NOT NULL,
+                    error_message TEXT,
+                    created_at INTEGER NOT NULL CHECK (created_at > 0),
+                    updated_at INTEGER NOT NULL CHECK (updated_at > 0)
+                );
+                CREATE INDEX IF NOT EXISTS github_branch_ops_owner_idx
+                    ON github_branch_operations(owner_github_user_id, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS github_pr_workflows (
+                    workflow_id TEXT PRIMARY KEY,
+                    owner_github_user_id TEXT NOT NULL,
+                    repository_id INTEGER NOT NULL CHECK (repository_id > 0),
+                    change_id TEXT,
+                    issue_number INTEGER,
+                    branch_name TEXT NOT NULL,
+                    base_branch TEXT NOT NULL,
+                    commit_sha TEXT,
+                    committed_files_json TEXT,
+                    commit_message TEXT,
+                    pr_number INTEGER,
+                    pr_url TEXT,
+                    pr_title TEXT,
+                    pr_state TEXT,
+                    status TEXT NOT NULL,
+                    error_message TEXT,
+                    created_at INTEGER NOT NULL CHECK (created_at > 0),
+                    updated_at INTEGER NOT NULL CHECK (updated_at > 0)
+                );
+                CREATE INDEX IF NOT EXISTS github_pr_workflows_owner_idx
+                    ON github_pr_workflows(owner_github_user_id, updated_at DESC);
                 """
             )
+            # Non-destructive additive migrations for existing SQLite databases.
+            lock_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(auth_operation_lock)").fetchall()
+            }
+            if "owner_token" not in lock_columns:
+                connection.execute("ALTER TABLE auth_operation_lock ADD COLUMN owner_token TEXT")
+            if "fencing_token" not in lock_columns:
+                connection.execute(
+                    "ALTER TABLE auth_operation_lock ADD COLUMN fencing_token INTEGER NOT NULL DEFAULT 0"
+                )
+            change_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(github_code_changes)").fetchall()
+            }
+            if "rollback_status" not in change_columns:
+                connection.execute("ALTER TABLE github_code_changes ADD COLUMN rollback_status TEXT")
+            if "rollback_error" not in change_columns:
+                connection.execute("ALTER TABLE github_code_changes ADD COLUMN rollback_error TEXT")
+            if "rolled_back_at" not in change_columns:
+                connection.execute("ALTER TABLE github_code_changes ADD COLUMN rolled_back_at INTEGER")
         if self.database_path.exists():
             self._secure_path(self.database_path, directory=False)
 
@@ -401,18 +461,52 @@ class AuthStore:
                 (session_hash,),
             )
 
-    def acquire_auth_operation(self, *, now: int | None = None, lease_seconds: int = 60) -> bool:
+    def acquire_auth_operation(self, *, now: int | None = None, lease_seconds: int = 60) -> str | None:
+        current_time = int(time.time() if now is None else now)
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
+            raise AuthStoreError("Authentication operation lock lease must be positive.")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT lock_until, fencing_token FROM auth_operation_lock WHERE id = 1"
+            ).fetchone()
+            if row is None or row["lock_until"] > current_time:
+                return None
+            next_fence = int(row["fencing_token"] or 0) + 1
+            owner_token = f"{next_fence}:{secrets.token_hex(16)}"
+            cursor = connection.execute(
+                "UPDATE auth_operation_lock "
+                "SET lock_until = ?, owner_token = ?, fencing_token = ? "
+                "WHERE id = 1 AND lock_until <= ?",
+                (current_time + lease_seconds, owner_token, next_fence, current_time),
+            )
+            return owner_token if cursor.rowcount == 1 else None
+
+    def is_auth_operation_owner(self, owner_token: str | None, *, now: int | None = None) -> bool:
+        if not isinstance(owner_token, str) or not owner_token:
+            return False
         current_time = int(time.time() if now is None else now)
         with self._connection() as connection:
+            row = connection.execute(
+                "SELECT lock_until, owner_token FROM auth_operation_lock WHERE id = 1"
+            ).fetchone()
+        return bool(
+            row is not None
+            and row["owner_token"] == owner_token
+            and int(row["lock_until"]) > current_time
+        )
+
+    def release_auth_operation(self, owner_token: str | None = None) -> bool:
+        if not isinstance(owner_token, str) or not owner_token:
+            return False
+        with self._connection() as connection:
             cursor = connection.execute(
-                "UPDATE auth_operation_lock SET lock_until = ? WHERE id = 1 AND lock_until <= ?",
-                (current_time + lease_seconds, current_time),
+                "UPDATE auth_operation_lock "
+                "SET lock_until = 0, owner_token = NULL "
+                "WHERE id = 1 AND owner_token = ?",
+                (owner_token,),
             )
             return cursor.rowcount == 1
-
-    def release_auth_operation(self) -> None:
-        with self._connection() as connection:
-            connection.execute("UPDATE auth_operation_lock SET lock_until = 0 WHERE id = 1")
 
     def count_sessions_for_user(self, github_user_id: str, *, now: int | None = None) -> int:
         current_time = int(time.time() if now is None else now)
@@ -728,6 +822,7 @@ class AuthStore:
 
     @staticmethod
     def _code_change_row(row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
         record = {
             "change_id": row["change_id"], "repository_id": row["repository_id"],
             "issue_number": row["issue_number"], "plan_id": row["plan_id"],
@@ -735,6 +830,9 @@ class AuthStore:
             "workspace_relative_path": row["workspace_relative_path"],
             "status": row["status"], "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            "rollback_status": row["rollback_status"] if "rollback_status" in keys else None,
+            "rollback_error": row["rollback_error"] if "rollback_error" in keys else None,
+            "rolled_back_at": row["rolled_back_at"] if "rolled_back_at" in keys else None,
         }
         if record["status"] not in {"Awaiting code approval", "Approved", "Rejected", "Applying", "Applied", "Failed"}:
             raise AuthStoreError("GitHub code change data is invalid.")
@@ -775,6 +873,235 @@ class AuthStore:
         except sqlite3.Error:
             raise AuthStoreError("GitHub code change could not be saved.") from None
         return self._code_change_row(row)
+
+    def list_github_code_changes(
+        self,
+        github_user_id: str | int,
+        *,
+        status: str | None = None,
+        repository_id: int | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        owner_id = self._validate_github_user_id(github_user_id)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise AuthStoreError("GitHub code change query limit is invalid.")
+        if type(offset) is not int or offset < 0:
+            raise AuthStoreError("GitHub code change query offset is invalid.")
+        clauses = ["owner_github_user_id = ?"]
+        params: list[Any] = [owner_id]
+        if status is not None:
+            valid_statuses = {"Awaiting code approval", "Approved", "Rejected", "Applying", "Applied", "Failed"}
+            if status not in valid_statuses:
+                raise AuthStoreError("GitHub code change status filter is invalid.")
+            clauses.append("status = ?")
+            params.append(status)
+        if repository_id is not None:
+            if type(repository_id) is not int or repository_id <= 0:
+                raise AuthStoreError("GitHub code change repository filter is invalid.")
+            clauses.append("repository_id = ?")
+            params.append(repository_id)
+        where_sql = " AND ".join(clauses)
+        try:
+            with self._connection() as connection:
+                total = int(
+                    connection.execute(
+                        f"SELECT COUNT(*) AS total FROM github_code_changes WHERE {where_sql}",
+                        params,
+                    ).fetchone()["total"]
+                )
+                rows = connection.execute(
+                    f"SELECT * FROM github_code_changes WHERE {where_sql} "
+                    "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+                    [*params, limit, offset],
+                ).fetchall()
+        except sqlite3.Error:
+            raise AuthStoreError("GitHub code changes could not be listed.") from None
+        return [self._code_change_row(row) for row in rows], total
+
+    def update_github_code_change_rollback(
+        self,
+        github_user_id: str | int,
+        change_id: str,
+        *,
+        rollback_status: str,
+        rollback_error: str | None = None,
+        now: int | None = None,
+    ) -> dict[str, Any] | None:
+        owner_id = self._validate_github_user_id(github_user_id)
+        if (
+            not isinstance(change_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", change_id)
+            or rollback_status not in {"rolling_back", "rolled_back", "rollback_failed"}
+        ):
+            raise AuthStoreError("GitHub code change rollback status is invalid.")
+        current_time = int(time.time() if now is None else now)
+        rolled_back_at = current_time if rollback_status == "rolled_back" else None
+        try:
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    "UPDATE github_code_changes "
+                    "SET rollback_status = ?, rollback_error = ?, rolled_back_at = ?, updated_at = ? "
+                    "WHERE owner_github_user_id = ? AND change_id = ?",
+                    (rollback_status, rollback_error, rolled_back_at, current_time, owner_id, change_id),
+                )
+                if cursor.rowcount == 0:
+                    return None
+                row = connection.execute(
+                    "SELECT * FROM github_code_changes WHERE owner_github_user_id = ? AND change_id = ?",
+                    (owner_id, change_id),
+                ).fetchone()
+        except sqlite3.Error:
+            raise AuthStoreError("GitHub code change rollback status could not be updated.") from None
+        return self._code_change_row(row)
+
+    def save_branch_operation(
+        self,
+        github_user_id: str | int,
+        *,
+        operation_id: str,
+        repository_id: int,
+        branch_name: str,
+        base_branch: str,
+        base_commit_sha: str | None,
+        status: str,
+        error_message: str | None = None,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        owner_id = self._validate_github_user_id(github_user_id)
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute(
+                """INSERT INTO github_branch_operations(
+                    operation_id, owner_github_user_id, repository_id,
+                    branch_name, base_branch, base_commit_sha, status,
+                    error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    operation_id, owner_id, repository_id,
+                    branch_name, base_branch, base_commit_sha, status,
+                    error_message, current_time, current_time,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM github_branch_operations WHERE operation_id = ? AND owner_github_user_id = ?",
+                (operation_id, owner_id),
+            ).fetchone()
+        return {key: row[key] for key in row.keys() if key != "owner_github_user_id"}
+
+    def list_branch_operations(
+        self, github_user_id: str | int, *, repository_id: int | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        owner_id = self._validate_github_user_id(github_user_id)
+        clauses = ["owner_github_user_id = ?"]
+        params: list[Any] = [owner_id]
+        if repository_id is not None:
+            clauses.append("repository_id = ?")
+            params.append(repository_id)
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM github_branch_operations WHERE {' AND '.join(clauses)} "
+                "ORDER BY updated_at DESC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [{key: row[key] for key in row.keys() if key != "owner_github_user_id"} for row in rows]
+
+    def save_pr_workflow(
+        self,
+        github_user_id: str | int,
+        *,
+        workflow_id: str,
+        repository_id: int,
+        change_id: str | None,
+        issue_number: int | None,
+        branch_name: str,
+        base_branch: str,
+        commit_sha: str | None = None,
+        committed_files: list[str] | None = None,
+        commit_message: str | None = None,
+        pr_number: int | None = None,
+        pr_url: str | None = None,
+        pr_title: str | None = None,
+        pr_state: str | None = None,
+        status: str,
+        error_message: str | None = None,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        owner_id = self._validate_github_user_id(github_user_id)
+        current_time = int(time.time() if now is None else now)
+        files_json = json.dumps(committed_files or [])
+        with self._connection() as connection:
+            connection.execute(
+                """INSERT INTO github_pr_workflows(
+                    workflow_id, owner_github_user_id, repository_id, change_id, issue_number,
+                    branch_name, base_branch, commit_sha, committed_files_json, commit_message,
+                    pr_number, pr_url, pr_title, pr_state, status, error_message,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workflow_id) DO UPDATE SET
+                    commit_sha = excluded.commit_sha,
+                    committed_files_json = excluded.committed_files_json,
+                    commit_message = excluded.commit_message,
+                    pr_number = excluded.pr_number,
+                    pr_url = excluded.pr_url,
+                    pr_title = excluded.pr_title,
+                    pr_state = excluded.pr_state,
+                    status = excluded.status,
+                    error_message = excluded.error_message,
+                    updated_at = excluded.updated_at
+                WHERE github_pr_workflows.owner_github_user_id = excluded.owner_github_user_id""",
+                (
+                    workflow_id, owner_id, repository_id, change_id, issue_number,
+                    branch_name, base_branch, commit_sha, files_json, commit_message,
+                    pr_number, pr_url, pr_title, pr_state, status, error_message,
+                    current_time, current_time,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM github_pr_workflows WHERE workflow_id = ? AND owner_github_user_id = ?",
+                (workflow_id, owner_id),
+            ).fetchone()
+        return self._pr_workflow_row(row)
+
+    @staticmethod
+    def _pr_workflow_row(row: sqlite3.Row) -> dict[str, Any]:
+        result = {key: row[key] for key in row.keys() if key not in {"owner_github_user_id", "committed_files_json"}}
+        raw_files = row["committed_files_json"]
+        try:
+            result["committed_files"] = json.loads(raw_files) if raw_files else []
+        except (TypeError, json.JSONDecodeError):
+            result["committed_files"] = []
+        return result
+
+    def list_pr_workflows(
+        self, github_user_id: str | int, *, repository_id: int | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        owner_id = self._validate_github_user_id(github_user_id)
+        clauses = ["owner_github_user_id = ?"]
+        params: list[Any] = [owner_id]
+        if repository_id is not None:
+            clauses.append("repository_id = ?")
+            params.append(repository_id)
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM github_pr_workflows WHERE {' AND '.join(clauses)} "
+                "ORDER BY updated_at DESC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [self._pr_workflow_row(row) for row in rows]
+
+    def get_latest_commit_for_change(
+        self, github_user_id: str | int, change_id: str
+    ) -> dict[str, Any] | None:
+        owner_id = self._validate_github_user_id(github_user_id)
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM github_pr_workflows "
+                "WHERE owner_github_user_id = ? AND change_id = ? AND commit_sha IS NOT NULL "
+                "ORDER BY updated_at DESC LIMIT 1",
+                (owner_id, change_id),
+            ).fetchone()
+        return self._pr_workflow_row(row) if row is not None else None
 
     def get_github_code_change(self, github_user_id: str | int, change_id: str) -> dict[str, Any] | None:
         owner_id = self._validate_github_user_id(github_user_id)
