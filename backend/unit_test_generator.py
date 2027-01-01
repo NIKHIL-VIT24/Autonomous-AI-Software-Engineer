@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from google.genai import types
 from . import ai_client
+from .auto_repair import is_protected_test_path
 from .project_store import (
     enumerate_project_files,
     normalize_project_id,
@@ -23,7 +24,7 @@ from .project_store import (
 )
 from .findings import deduplicate_findings
 from .sandbox import build_execution_plan
-from .security_utils import safe_error_detail, safe_log_error
+from .security_utils import redact_secrets, safe_error_detail, safe_log_error
 
 
 # ==========================================
@@ -57,52 +58,143 @@ def get_project_directory(project_id: str) -> Path:
     return resolve_project_directory(project_id, GENERATED_PROJECTS_DIR)
 
 
-def read_project_source(project_dir: Path) -> str:
+IGNORED_SOURCE_DIRS = {
+    "__pycache__",
+    ".venv",
+    "venv",
+    "env",
+    ".git",
+    ".pytest_cache",
+    "node_modules",
+}
 
+
+class UnitTestGenerationError(Exception):
+    """Structured, user-safe failure during unit test generation."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "unit_test_generation_failed",
+        status_code: int = 422,
+        ai_error: str | None = None,
+        fallback_status: str = "not_applicable",
+        fallback_reason: str | None = None,
+        existing_test_diagnostics: list[dict] | None = None,
+        source_diagnostics: list[dict] | None = None,
+    ):
+        super().__init__(message)
+        self.message = redact_secrets(message)
+        self.code = code
+        self.status_code = status_code
+        self.ai_error = redact_secrets(ai_error) if ai_error else None
+        self.fallback_status = fallback_status
+        self.fallback_reason = redact_secrets(fallback_reason) if fallback_reason else None
+        self.existing_test_diagnostics = existing_test_diagnostics or []
+        self.source_diagnostics = source_diagnostics or []
+
+    def to_detail(self) -> dict:
+        detail = {
+            "code": self.code,
+            "message": self.message,
+            "fallback_status": self.fallback_status,
+        }
+        if self.ai_error:
+            detail["ai_error"] = self.ai_error
+        if self.fallback_reason:
+            detail["fallback_reason"] = self.fallback_reason
+        if self.existing_test_diagnostics:
+            detail["existing_test_diagnostics"] = self.existing_test_diagnostics
+        if self.source_diagnostics:
+            detail["source_diagnostics"] = self.source_diagnostics
+        return detail
+
+
+def inspect_existing_test_files(project_dir: Path) -> list[dict]:
+    """Read-only diagnostic check for malformed existing protected test files."""
+    root = project_dir.resolve()
+    diagnostics = []
+
+    for file_path in enumerate_project_files(root, suffixes={".py"}):
+        rel = file_path.relative_to(root)
+        if any(part in IGNORED_SOURCE_DIRS for part in rel.parts):
+            continue
+        rel_posix = rel.as_posix()
+        if not is_protected_test_path(rel_posix):
+            continue
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            diagnostics.append({
+                "path": rel_posix,
+                "status": "unreadable",
+                "message": redact_secrets(f"Could not read test file: {type(error).__name__}"),
+            })
+            continue
+        try:
+            ast.parse(content)
+        except SyntaxError as error:
+            diagnostics.append({
+                "path": rel_posix,
+                "status": "invalid_syntax",
+                "line": error.lineno,
+                "message": redact_secrets(f"Invalid Python syntax at line {error.lineno}: {error.msg}"),
+            })
+
+    return diagnostics
+
+
+def collect_project_sources(project_dir: Path) -> tuple[str, list[dict]]:
+    """Collect valid non-test Python sources and report syntax diagnostics."""
+    root = project_dir.resolve()
     source_files = []
+    source_diagnostics = []
 
-    ignored_directories = {
-        "__pycache__",
-        ".venv",
-        "venv",
-        "env",
-        ".git",
-        ".pytest_cache",
-        "node_modules"
-    }
-
-    for file_path in enumerate_project_files(project_dir, suffixes={".py"}):
-        if any(
-            part in ignored_directories
-            for part in file_path.relative_to(project_dir).parts
-        ):
+    for file_path in enumerate_project_files(root, suffixes={".py"}):
+        rel = file_path.relative_to(root)
+        if any(part in IGNORED_SOURCE_DIRS for part in rel.parts):
             continue
 
-        if file_path.name.startswith("test_"):
+        rel_posix = rel.as_posix()
+        if is_protected_test_path(rel_posix):
             continue
 
         try:
-            relative_path = file_path.relative_to(
-                project_dir
-            )
-
-            content = file_path.read_text(
-                encoding="utf-8"
-            )
-
-            source_files.append(
-                f"--- FILE: {relative_path} ---\n{content}"
-            )
-
+            content = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
 
-    if not source_files:
-        raise ValueError(
-            "No Python source files found in this project."
-        )
+        try:
+            ast.parse(content)
+        except SyntaxError as error:
+            source_diagnostics.append({
+                "path": rel_posix,
+                "status": "invalid_syntax",
+                "line": error.lineno,
+                "message": redact_secrets(f"Invalid Python syntax at line {error.lineno}: {error.msg}"),
+            })
+            continue
 
-    return "\n\n".join(source_files)
+        source_files.append(f"--- FILE: {rel_posix} ---\n{content}")
+
+    return "\n\n".join(source_files), source_diagnostics
+
+
+def read_project_source(project_dir: Path) -> str:
+    source_code, source_diagnostics = collect_project_sources(project_dir)
+    if not source_code:
+        if source_diagnostics:
+            raise UnitTestGenerationError(
+                "No valid Python source files are available for test generation.",
+                code="invalid_application_source",
+                source_diagnostics=source_diagnostics,
+            )
+        raise UnitTestGenerationError(
+            "No Python source files found in this project.",
+            code="no_python_source_files",
+        )
+    return source_code
 
 
 # ==========================================
@@ -220,6 +312,8 @@ def validate_test_files(test_files: list) -> list:
 
     validated_files = []
 
+    seen_filenames = set()
+
     for test_file in test_files:
 
         if not isinstance(test_file, dict):
@@ -241,10 +335,17 @@ def validate_test_files(test_files: list) -> list:
             )
 
         filename = filename.replace("\\", "/")
+        rel_path = Path(filename)
 
-        if not filename.startswith("tests/"):
+        if (
+            not filename.startswith("tests/")
+            or filename.startswith("/")
+            or ":" in filename
+            or ".." in rel_path.parts
+            or any(part.startswith(".") for part in rel_path.parts)
+        ):
             raise ValueError(
-                f"Test file must be inside tests/: {filename}"
+                f"Test file must be a safe path inside tests/: {filename}"
             )
 
         if not filename.endswith(".py"):
@@ -252,15 +353,17 @@ def validate_test_files(test_files: list) -> list:
                 f"Test file must be a Python file: {filename}"
             )
 
-        if ".." in Path(filename).parts:
-            raise ValueError(
-                "Invalid test file path."
-            )
-
-        if not Path(filename).name.startswith("test_"):
+        if not rel_path.name.startswith("test_"):
             raise ValueError(
                 f"Test filename must start with test_: {filename}"
             )
+
+        lower_name = filename.lower()
+        if lower_name in seen_filenames:
+            raise ValueError(
+                f"Duplicate generated test filename: {filename}"
+            )
+        seen_filenames.add(lower_name)
 
         try:
             ast.parse(content)
@@ -286,8 +389,12 @@ def validate_test_files(test_files: list) -> list:
 def extract_file_source(
     source_code: str,
     filename: str
-) -> str:
+) -> str | None:
+    """Extract a single file's source from a multi-file ``--- FILE: ... ---`` bundle.
 
+    Returns ``None`` when the requested file is not present in a multi-file bundle
+    so callers never pass bundle headers into ``ast.parse()``.
+    """
     escaped_filename = re.escape(filename)
 
     pattern = (
@@ -307,6 +414,9 @@ def extract_file_source(
     if match:
         return match.group(1).strip()
 
+    if "--- FILE: " in source_code:
+        return None
+
     return source_code
 
 
@@ -319,7 +429,17 @@ def generate_calculator_fallback(
         "calculator.py"
     )
 
-    tree = ast.parse(calculator_source)
+    if not calculator_source:
+        raise ValueError(
+            "Fallback not applicable: calculator.py was not found in this project."
+        )
+
+    try:
+        tree = ast.parse(calculator_source)
+    except SyntaxError as error:
+        raise ValueError(
+            f"calculator.py has invalid Python syntax at line {error.lineno}: {error.msg}"
+        )
 
     calculator_class = None
 
@@ -431,26 +551,37 @@ def generate_valid_tests(
 
         return generated, validated_files
 
+    except ai_client.AIConfigurationError:
+        raise
+
     except Exception as error:
 
-        print(
-            "AI test generation failed. "
-            "Trying automatic fallback:",
-            str(error),
-            flush=True
-        )
+        safe_log_error("AI test generation failed; trying automatic fallback", error)
 
         try:
-            return generate_calculator_fallback(
+            generated, validated_files = generate_calculator_fallback(
                 source_code
             )
+            generated["used_fallback"] = True
+            generated["generation_mode"] = "fallback"
+            return generated, validated_files
 
         except Exception as fallback_error:
-
-            raise ValueError(
-                "AI generation and automatic fallback failed. "
-                f"AI error: {error}. "
-                f"Fallback error: {fallback_error}"
+            fallback_reason = str(fallback_error)
+            fallback_status = (
+                "not_applicable"
+                if "calculator.py was not found" in fallback_reason
+                or "Calculator class not found" in fallback_reason
+                or "Required Calculator methods were not found" in fallback_reason
+                else "failed"
+            )
+            raise UnitTestGenerationError(
+                "AI unit test generation failed and no automatic fallback could generate tests.",
+                code="unit_test_generation_failed",
+                status_code=422,
+                ai_error=str(error),
+                fallback_status=fallback_status,
+                fallback_reason=fallback_reason,
             )
 
 
@@ -468,10 +599,25 @@ async def generate_unit_tests(
         project_id
     )
 
+    existing_test_diagnostics = inspect_existing_test_files(project_dir)
+
     try:
-        source_code = read_project_source(
-            project_dir
-        )
+        source_code, source_diagnostics = collect_project_sources(project_dir)
+        if source_diagnostics:
+            raise UnitTestGenerationError(
+                "Cannot generate unit tests because one or more application source files contain invalid Python syntax.",
+                code="invalid_application_source",
+                status_code=422,
+                source_diagnostics=source_diagnostics,
+                existing_test_diagnostics=existing_test_diagnostics,
+            )
+        if not source_code:
+            raise UnitTestGenerationError(
+                "No Python source files found in this project.",
+                code="no_python_source_files",
+                status_code=422,
+                existing_test_diagnostics=existing_test_diagnostics,
+            )
 
         generated, test_files = await asyncio.to_thread(
             generate_valid_tests,
@@ -490,6 +636,7 @@ async def generate_unit_tests(
         )
 
         saved_files = []
+        skipped_existing_files = []
 
         for test_file in test_files:
 
@@ -513,6 +660,14 @@ async def generate_unit_tests(
                     "Generated test file has an invalid path."
                 )
 
+            # Never overwrite existing protected test files.
+            if destination.exists() or destination.is_symlink():
+                skipped_existing_files.append({
+                    "filename": test_file["filename"],
+                    "reason": "Existing protected test file was preserved and not overwritten.",
+                })
+                continue
+
             destination.parent.mkdir(
                 parents=True,
                 exist_ok=True
@@ -528,6 +683,33 @@ async def generate_unit_tests(
                 "content": test_file["content"]
             })
 
+        if not saved_files and skipped_existing_files:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "protected_test_file_exists",
+                    "message": (
+                        "Generated test file(s) already exist and were preserved. "
+                        "Existing protected test files are never overwritten."
+                    ),
+                    "skipped_existing_files": skipped_existing_files,
+                    "existing_test_diagnostics": existing_test_diagnostics,
+                },
+            )
+
+        message = "Unit tests generated successfully."
+        if skipped_existing_files:
+            skipped_names = ", ".join(item["filename"] for item in skipped_existing_files)
+            message = (
+                "New unit test files generated successfully. "
+                f"Existing protected test file(s) were preserved: {skipped_names}."
+            )
+        elif existing_test_diagnostics:
+            message = (
+                "Unit tests generated successfully. "
+                "Note: existing malformed test file(s) were detected and left untouched."
+            )
+
         return {
             "status": "success",
             "project_id": project_id,
@@ -536,14 +718,30 @@ async def generate_unit_tests(
                 "framework",
                 "pytest"
             ),
+            "generation_mode": generated.get("generation_mode", "ai"),
+            "used_fallback": bool(generated.get("used_fallback", False)),
             "summary": generated.get(
                 "summary",
                 "Unit tests generated successfully."
             ),
             "total_files": len(saved_files),
             "test_files": saved_files,
-            "message": "Unit tests generated successfully."
+            "skipped_existing_files": skipped_existing_files,
+            "existing_test_diagnostics": existing_test_diagnostics,
+            "message": message,
         }
+
+    except ai_client.AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    except UnitTestGenerationError as error:
+        if existing_test_diagnostics and not error.existing_test_diagnostics:
+            error.existing_test_diagnostics = existing_test_diagnostics
+        safe_log_error("Unit test generation failed", error)
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=error.to_detail(),
+        )
 
     except HTTPException:
         raise

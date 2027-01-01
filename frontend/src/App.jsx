@@ -1272,7 +1272,11 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Unit test generation failed.");
+        const detail =
+          typeof data.detail === "string"
+            ? data.detail
+            : data.detail?.message || "Unit test generation failed.";
+        throw new Error(detail);
       }
 
       setTestGenerationResult(data);
@@ -2287,6 +2291,33 @@ function App() {
 
                 {testGenerationResult.message && (
                   <p>{testGenerationResult.message}</p>
+                )}
+
+                {testGenerationResult.skipped_existing_files?.length > 0 && (
+                  <div className="error-message" role="status">
+                    <strong>Existing protected test files preserved:</strong>
+                    <ul>
+                      {testGenerationResult.skipped_existing_files.map((item, index) => (
+                        <li key={`${item.filename}-${index}`}>
+                          <code>{item.filename}</code> — {item.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {testGenerationResult.existing_test_diagnostics?.length > 0 && (
+                  <div className="error-message" role="alert">
+                    <strong>Existing test-file diagnostics (untouched):</strong>
+                    <ul>
+                      {testGenerationResult.existing_test_diagnostics.map((item, index) => (
+                        <li key={`${item.path}-${index}`}>
+                          <code>{item.path}</code>
+                          {item.line ? ` (line ${item.line})` : ""} — {item.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </section>
             )}
