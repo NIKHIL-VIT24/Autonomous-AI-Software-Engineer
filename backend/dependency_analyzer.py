@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import functools
 import json
 import re
 import sys
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .code_optimizer import GENERATED_PROJECTS_DIR
 from .findings import deduplicate_findings
+from .security_utils import safe_error_detail
 from .project_store import (
     enumerate_project_files,
     normalize_project_id,
@@ -190,7 +192,8 @@ def parse_package_json(project_dir: Path) -> list[dict]:
     return deps[:MAX_DEPENDENCIES]
 
 
-def get_standard_library_modules():
+@functools.lru_cache(maxsize=1)
+def get_standard_library_modules() -> frozenset[str]:
     modules = set(sys.builtin_module_names)
     stdlib_path = sysconfig.get_path("stdlib")
     if stdlib_path:
@@ -201,7 +204,7 @@ def get_standard_library_modules():
                     modules.add(item.name)
                 elif item.is_file() and item.suffix == ".py":
                     modules.add(item.stem)
-    return modules
+    return frozenset(modules)
 
 
 def scan_python_imports(project_dir: Path):
@@ -228,7 +231,13 @@ def scan_python_imports(project_dir: Path):
     return sorted(imported - standard_library - local_modules)
 
 
+_ALLOWED_REGISTRY_HOSTS = frozenset({"pypi.org", "registry.npmjs.org", "api.osv.dev"})
+
+
 def fetch_json(url: str, payload=None):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_REGISTRY_HOSTS:
+        raise ValueError("Disallowed dependency registry URL.")
     headers = {"User-Agent": "DevPilot-AI-Dependency-Analyzer/1.0", "Accept": "application/json"}
     data = None
     method = "GET"
@@ -368,7 +377,7 @@ async def analyze_project_dependencies(request: DependencyAnalysisRequest):
     try:
         declared, undeclared = await asyncio.to_thread(analyze_dependencies, project_dir)
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Dependency analysis failed: {error}")
+        raise HTTPException(status_code=500, detail=safe_error_detail("Dependency analysis failed", error))
 
     findings_to_normalize = []
     for item in undeclared:

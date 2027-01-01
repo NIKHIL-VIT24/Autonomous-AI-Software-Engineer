@@ -1,16 +1,17 @@
 ﻿
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { API_URL } from "./services/api";
 import MainLayout from "./components/layout/MainLayout";
 import FindingsPanel from "./components/findings/FindingsPanel";
-import DocumentationGenerator from "./components/documentation/DocumentationGenerator";
-import CodeOptimization from "./components/optimization/CodeOptimization";
 import RepairVerificationCard from "./components/repair/RepairVerificationCard";
-import RepositoriesPage from "./components/pages/RepositoriesPage";
-import TasksPage from "./components/pages/TasksPage";
-import SettingsPage from "./components/pages/SettingsPage";
-import AutonomousWorkflowPanel from "./components/orchestrator/AutonomousWorkflowPanel";
+
+const DocumentationGenerator = lazy(() => import("./components/documentation/DocumentationGenerator"));
+const CodeOptimization = lazy(() => import("./components/optimization/CodeOptimization"));
+const RepositoriesPage = lazy(() => import("./components/pages/RepositoriesPage"));
+const TasksPage = lazy(() => import("./components/pages/TasksPage"));
+const SettingsPage = lazy(() => import("./components/pages/SettingsPage"));
+const AutonomousWorkflowPanel = lazy(() => import("./components/orchestrator/AutonomousWorkflowPanel"));
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("Checking...");
@@ -1543,7 +1544,7 @@ function App() {
       : "Needs Improvement";
 
   // The API preview may be returned as an array or as an object keyed by file path.
-  const optimizationPreviewEntries = (() => {
+  const optimizationPreviewEntries = useMemo(() => {
     const preview = optimizationResult?.preview;
 
     if (Array.isArray(preview)) {
@@ -1561,16 +1562,17 @@ function App() {
     }
 
     return [];
-  })();
+  }, [optimizationResult]);
 
   const optimizationChangedCount = Array.isArray(optimizationResult?.files_changed)
     ? optimizationResult.files_changed.length
     : Number(optimizationResult?.files_changed || optimizationPreviewEntries.length);
 
   // Calculate score for the currently displayed health report
-  const projectHealthScore = healthResult
-    ? calculateProjectHealthScore(healthResult)
-    : null;
+  const projectHealthScore = useMemo(
+    () => (healthResult ? calculateProjectHealthScore(healthResult) : null),
+    [healthResult]
+  );
   const recommendationPriorityStyles = {
     High: { color: "#9f2d20", background: "#fff0ed", border: "#f2a99d" },
     Medium: { color: "#a64b00", background: "#fff5e8", border: "#ffc680" },
@@ -1791,6 +1793,7 @@ function App() {
 
         {/* AI Code Optimization Page */}
         {showCodeOptimization && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading view…</p></section>}>
           <CodeOptimization
             selectedProject={selectedProject}
             projectFiles={projectFiles}
@@ -1813,6 +1816,7 @@ function App() {
             onRunProject={handleRunProject}
             runLoading={runLoading}
           />
+          </Suspense>
         )}
 
         {/* AI Security Scanner Page */}
@@ -2811,14 +2815,17 @@ function App() {
         )}
 
         {activeView === "autonomous_workflow" && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading Autonomous Workflow…</p></section>}>
           <AutonomousWorkflowPanel
             selectedProject={selectedProject}
             onNavigate={selectView}
             onRecordActivity={recordActivity}
           />
+          </Suspense>
         )}
 
         {activeView === "repositories" && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading Repositories…</p></section>}>
           <RepositoriesPage
             projects={projects}
             projectsLoading={projectsLoading}
@@ -2837,9 +2844,11 @@ function App() {
             onSelectGithubRepo={saveGithubSelection}
             onClearGithubSelection={clearGithubSelection}
           />
+          </Suspense>
         )}
 
         {activeView === "tasks" && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading Tasks…</p></section>}>
           <TasksPage
             activityLog={activityLog}
             githubAuth={githubAuth}
@@ -2849,22 +2858,27 @@ function App() {
             }}
             onNavigate={selectView}
           />
+          </Suspense>
         )}
 
         {activeView === "documentation" && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading Documentation…</p></section>}>
           <DocumentationGenerator
             selectedProject={selectedProject}
             onFilesChanged={refreshSelectedProjectFiles}
             onRecordActivity={recordActivity}
           />
+          </Suspense>
         )}
 
         {activeView === "settings" && (
+          <Suspense fallback={<section className="welcome"><p role="status">Loading Settings…</p></section>}>
           <SettingsPage
             backendStatus={backendStatus}
             githubAuth={githubAuth}
             onDisconnectGithub={disconnectGithub}
           />
+          </Suspense>
         )}
 
         {/* Dashboard */}

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from google.genai import types
 from . import ai_client
 from .auto_repair import run_project_tests
+from .security_utils import safe_error_detail, safe_log_error
 from .project_store import (
     ensure_safe_directory,
     enumerate_project_files,
@@ -335,7 +336,8 @@ Return valid JSON in this exact structure:
     except HTTPException:
         raise
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"AI optimization failed: {error}")
+        safe_log_error("AI optimization failed", error)
+        raise HTTPException(status_code=500, detail=safe_error_detail("AI optimization failed", error))
 
 
 # ==========================================
@@ -514,7 +516,8 @@ async def apply_optimization(request: ApplyOptimizationRequest):
                 pass
         if isinstance(error, HTTPException):
             raise
-        raise HTTPException(status_code=500, detail=f"Could not apply optimization: {error}")
+        safe_log_error("Apply optimization failed", error)
+        raise HTTPException(status_code=500, detail=safe_error_detail("Could not apply optimization", error))
 
 
 @router.post("/rollback-optimization")

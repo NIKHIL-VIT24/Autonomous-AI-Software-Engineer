@@ -19,6 +19,7 @@ router = APIRouter(tags=["AI Security Scanner"])
 PYTHON_SUFFIXES = {".py"}
 JS_TS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 ALL_SCAN_SUFFIXES = PYTHON_SUFFIXES | JS_TS_SUFFIXES
+MAX_SCAN_FILE_BYTES = 512_000
 SECRET_NAME_RE = re.compile(r"(api[_-]?key|secret[_-]?key|password|access[_-]?token|auth[_-]?token)", re.IGNORECASE)
 
 JS_TS_PATTERNS = [
@@ -252,10 +253,14 @@ async def security_scan(request: SecurityScanRequest):
     findings = []
     canonical_findings = []
     languages_scanned: set[str] = set()
+    files_skipped_oversized = 0
 
     for file_path in source_files:
         relative_path = file_path.relative_to(project_path).as_posix()
         try:
+            if file_path.stat().st_size > MAX_SCAN_FILE_BYTES:
+                files_skipped_oversized += 1
+                continue
             content = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
@@ -301,6 +306,7 @@ async def security_scan(request: SecurityScanRequest):
         "status": "completed",
         "project_id": project_id,
         "files_scanned": len(source_files),
+        "files_skipped_oversized": files_skipped_oversized,
         "languages_scanned": sorted(languages_scanned),
         "total_issues": len(findings),
         "high": high,

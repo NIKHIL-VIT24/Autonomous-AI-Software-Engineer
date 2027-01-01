@@ -23,6 +23,7 @@ from .project_store import (
 )
 from .findings import deduplicate_findings
 from .sandbox import build_execution_plan
+from .security_utils import safe_error_detail, safe_log_error
 
 
 # ==========================================
@@ -549,15 +550,11 @@ async def generate_unit_tests(
 
     except Exception as error:
 
-        print(
-            "Unit test generation error:",
-            str(error),
-            flush=True
-        )
+        safe_log_error("Unit test generation failed", error)
 
         raise HTTPException(
             status_code=500,
-            detail=str(error)
+            detail=safe_error_detail("Unit test generation failed", error)
         )
 
 
@@ -843,13 +840,9 @@ async def run_unit_tests(
 
     except Exception as error:
 
-        print(
-            "Unit test execution error:",
-            str(error),
-            flush=True
-        )
+        safe_log_error("Unit test execution failed", error)
 
         raise HTTPException(
             status_code=500,
-            detail=str(error)
+            detail=safe_error_detail("Unit test execution failed", error)
         )

@@ -3,18 +3,19 @@ import os
 import json
 import re
 import uuid
-import traceback
 
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from google.genai import types
 
 from . import ai_client
+from .security_utils import api_rate_limiter, safe_log_error
 
 from .auto_repair import router as auto_repair_router
 from .project_runner import router as project_runner_router
@@ -97,6 +98,44 @@ app.include_router(github_workflows_router)
 app.include_router(orchestrator_router)
 
 
+_RATE_LIMITED_PATHS = (
+    "/task",
+    "/plan",
+    "/generate-project",
+    "/debug-project",
+    "/prepare-repair",
+    "/prepare-bug-fix",
+    "/apply-repair",
+    "/optimize-code",
+    "/generate-unit-tests",
+    "/run-unit-tests/",
+    "/generate-documentation",
+    "/orchestrate/runs",
+)
+
+
+@app.middleware("http")
+async def add_security_headers_and_rate_limits(request, call_next):
+    path = request.url.path
+    if request.method == "POST" and any(path.startswith(prefix) for prefix in _RATE_LIMITED_PATHS):
+        client_host = request.client.host if request.client else "unknown"
+        allowed, retry_after = api_rate_limiter.check("ai_or_exec", client_host)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many requests. Please slow down and try again shortly."},
+                headers={"Retry-After": str(retry_after)},
+            )
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if path in {"/ai/status", "/ready"}:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.middleware("http")
 async def redact_github_oauth_callback_query(request, call_next):
     # OAuth callback query parameters contain short-lived credentials. Keep them
@@ -150,8 +189,8 @@ app.add_middleware(
         os.getenv("DEV_PILOT_FRONTEND_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
     ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Accept", "Origin"],
 )
 
 
@@ -247,9 +286,7 @@ async def create_task(request: TaskRequest):
 
     except Exception as exc:
 
-        print("\n========== GEMINI API ERROR ==========")
-        print(type(exc).__name__, str(exc), flush=True)
-        traceback.print_exc()
+        safe_log_error("Gemini /task failed", exc)
 
         raise HTTPException(
             status_code=502,
@@ -308,9 +345,7 @@ async def create_plan(request: TaskRequest):
 
     except Exception as exc:
 
-        print("\n========== PLANNER ERROR ==========")
-        print(type(exc).__name__, str(exc), flush=True)
-        traceback.print_exc()
+        safe_log_error("AI /plan failed", exc)
 
         raise HTTPException(
             status_code=502,
@@ -551,9 +586,7 @@ async def generate_project(request: TaskRequest):
         # Remove incomplete project folder after unexpected failure
         _cleanup_incomplete_project(project_dir, output_root)
 
-        print("\n========== PROJECT GENERATION ERROR ==========")
-        print(type(exc).__name__, str(exc), flush=True)
-        traceback.print_exc()
+        safe_log_error("Project generation failed", exc)
 
         raise HTTPException(
             status_code=502,
@@ -752,9 +785,7 @@ the project and suggesting corrections.
         raise HTTPException(status_code=503, detail=str(exc))
 
     except Exception as exc:
-        print("\n========== AI DEBUGGER ERROR ==========")
-        print(type(exc).__name__, str(exc), flush=True)
-        traceback.print_exc()
+        safe_log_error("AI debugger failed", exc)
 
         raise HTTPException(
             status_code=502,

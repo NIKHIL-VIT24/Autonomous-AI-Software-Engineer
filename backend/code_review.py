@@ -116,7 +116,7 @@ def read_project_source(project_folder: Path):
 # ==========================================
 
 import json
-import traceback
+from .security_utils import safe_log_error
 
 
 class StructuredReviewFinding(BaseModel):
@@ -329,9 +329,7 @@ Important rules:
 
     except Exception as exc:
 
-        print("\n========== AI CODE REVIEW ERROR ==========")
-        print(type(exc).__name__, str(exc), flush=True)
-        traceback.print_exc()
+        safe_log_error("AI code review failed", exc)
 
         raise HTTPException(
             status_code=502,

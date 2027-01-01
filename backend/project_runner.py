@@ -13,6 +13,7 @@ from .project_store import (
     resolve_project_path,
 )
 from .sandbox import build_execution_plan
+from .security_utils import safe_error_detail, safe_log_error
 
 router = APIRouter()
 
@@ -121,7 +122,8 @@ def run_project(project_id: str, request: RunRequest):
         }
 
     except OSError as error:
+        safe_log_error("Project runner failed to start", error)
         raise HTTPException(
             status_code=500,
-            detail=f"Could not start the project: {error}"
+            detail=safe_error_detail("Could not start the project", error)
         )

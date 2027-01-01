@@ -16,6 +16,7 @@ from google.genai import types
 from . import ai_client
 from .code_review import CodeReviewRequest, review_project
 from .sandbox import build_execution_plan, get_isolation_status
+from .security_utils import safe_error_detail, safe_log_error
 from .project_store import (
     directory_tree_contains_link,
     ensure_safe_directory,
@@ -692,10 +693,7 @@ IMPORTANT RULES:
         if isinstance(exc, HTTPException):
             raise
 
-        print(
-            "\n========== REPAIR PREPARATION ERROR =========="
-        )
-        print(type(exc).__name__, str(exc), flush=True)
+        safe_log_error("Repair preparation failed", exc)
 
         raise HTTPException(
             status_code=502,
@@ -706,7 +704,8 @@ IMPORTANT RULES:
 @router.post("/prepare-repair")
 async def prepare_repair(request: PrepareRepairRequest):
 
-    return create_repair_preview(
+    return await asyncio.to_thread(
+        create_repair_preview,
         request.project_id,
         {
             "return_code": request.return_code,
@@ -729,9 +728,11 @@ async def prepare_bug_fix(request: PrepareBugFixRequest):
             detail="Code Review findings were unavailable; a source-based fix preview could not be prepared."
         )
 
-    return create_repair_preview(
+    return await asyncio.to_thread(
+        create_repair_preview,
         request.project_id,
-        review_findings=review_findings
+        None,
+        review_findings,
     )
 
 
@@ -1152,10 +1153,7 @@ async def apply_repair(request: ApplyRepairRequest):
 
     except Exception as exc:
 
-        print(
-            "\n========== APPLY REPAIR ERROR =========="
-        )
-        print(type(exc).__name__, str(exc), flush=True)
+        safe_log_error("Apply repair failed", exc)
 
         # Roll back files already changed.
         for item in reversed(written_files):
@@ -1174,11 +1172,7 @@ async def apply_repair(request: ApplyRepairRequest):
                         flush=True
                     )
             except Exception as rollback_error:
-                print(
-                    "ROLLBACK ERROR:",
-                    str(rollback_error),
-                    flush=True
-                )
+                safe_log_error("Repair apply rollback recovery failed", rollback_error)
 
         if isinstance(exc, HTTPException):
             raise
@@ -1300,7 +1294,7 @@ async def rollback_repair(request: RollbackRepairRequest):
             raise
         raise HTTPException(
             status_code=500,
-            detail=f"Could not complete rollback: {error}"
+            detail=safe_error_detail("Could not complete rollback", error)
         )
 
     manifest["rollback"] = {

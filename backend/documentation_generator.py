@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from google.genai import types
 from . import ai_client
+from .security_utils import safe_error_detail, safe_log_error
 from .project_store import (
     ensure_safe_directory,
     enumerate_project_files,
@@ -285,9 +286,10 @@ IMPORTANT:
         raise
 
     except Exception as error:
+        safe_log_error("Documentation generation failed", error)
         raise HTTPException(
             status_code=500,
-            detail=f"Documentation generation failed: {str(error)}"
+            detail=safe_error_detail("Documentation generation failed", error)
         )
 
 
@@ -431,7 +433,8 @@ async def apply_documentation(request: ApplyDocumentationRequest):
             with readme_path.open("xb") as handle:
                 handle.write(new_bytes)
     except OSError as error:
-        raise HTTPException(status_code=500, detail=f"Could not save README.md: {error}")
+        safe_log_error("Save README.md failed", error)
+        raise HTTPException(status_code=500, detail=safe_error_detail("Could not save README.md", error))
 
     if preview_file.is_file():
         preview_file.unlink()
@@ -547,9 +550,10 @@ def generate_project_documentation(
         )
 
     except OSError as error:
+        safe_log_error("Save legacy README.md failed", error)
         raise HTTPException(
             status_code=500,
-            detail=f"Could not save README.md: {str(error)}"
+            detail=safe_error_detail("Could not save README.md", error)
         )
 
     return {
