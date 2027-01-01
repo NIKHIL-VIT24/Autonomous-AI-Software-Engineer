@@ -367,9 +367,23 @@ async def _advance_locked_run(run_id: str, request: AdvanceRunRequest, lock_toke
                     },
                 )
                 run["repair_preview"] = repair_preview
-                run["status"] = "awaiting_repair_approval"
-                run["current_stage"] = "repair"
-                run["steps"].append(_step_record("repair_preview", "completed", "Test failure detected; repair preview ready for approval."))
+                if repair_preview.get("status") == "no_eligible_repair_targets":
+                    run["status"] = "awaiting_manual_verification"
+                    run["current_stage"] = "verification"
+                    run["steps"].append(
+                        _step_record(
+                            "repair_preview",
+                            "unavailable",
+                            repair_preview.get(
+                                "message",
+                                "Detected issues are in protected test files; manual fix required.",
+                            ),
+                        )
+                    )
+                else:
+                    run["status"] = "awaiting_repair_approval"
+                    run["current_stage"] = "repair"
+                    run["steps"].append(_step_record("repair_preview", "completed", "Test failure detected; repair preview ready for approval."))
             except Exception as exc:
                 run["status"] = "failed"
                 run["error"] = f"Repair preview failed: {type(exc).__name__}"

@@ -5,6 +5,7 @@ import { API_URL } from "./services/api";
 import MainLayout from "./components/layout/MainLayout";
 import FindingsPanel from "./components/findings/FindingsPanel";
 import RepairVerificationCard from "./components/repair/RepairVerificationCard";
+import RepairPreviewNotices from "./components/repair/RepairPreviewNotices";
 
 const DocumentationGenerator = lazy(() => import("./components/documentation/DocumentationGenerator"));
 const CodeOptimization = lazy(() => import("./components/optimization/CodeOptimization"));
@@ -1007,7 +1008,11 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Could not prepare AI repair.");
+        const detail =
+          typeof data.detail === "string"
+            ? data.detail
+            : data.detail?.message || "Could not prepare AI repair.";
+        throw new Error(detail);
       }
 
       setRepairPreview(data);
@@ -1042,7 +1047,15 @@ function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.detail || "Could not prepare a bug-fix preview.");
+        const detail =
+          typeof data.detail === "string"
+            ? data.detail
+            : data.detail?.message || "Could not prepare a bug-fix preview.";
+        throw new Error(detail);
+      }
+      if (data.status === "no_eligible_repair_targets") {
+        setRepairPreview(data);
+        return;
       }
       if (data.status !== "preview_ready" || !data.repair_id) {
         throw new Error("The backend did not return a valid repair preview.");
@@ -2736,18 +2749,23 @@ function App() {
 
             {repairPreview && (
               <section className="ai-result repair-preview">
-                <h2>Repair Preview</h2>
+                <h2>
+                  {repairPreview.status === "no_eligible_repair_targets"
+                    ? "Manual Fix Required"
+                    : "Repair Preview"}
+                </h2>
                 <p>{repairPreview.summary}</p>
                 <p>
                   <strong>Files proposed for change:</strong>{" "}
                   {repairPreview.files_changed}
                 </p>
-                <p>
-                  <strong>Repair ID:</strong> {repairPreview.repair_id}
-                </p>
-                <p className="approval-message">
-                  Preview only. No project files have been changed.
-                </p>
+                {repairPreview.repair_id && (
+                  <p>
+                    <strong>Repair ID:</strong> {repairPreview.repair_id}
+                  </p>
+                )}
+
+                <RepairPreviewNotices preview={repairPreview} />
 
                 {repairPreview.changes?.length > 0 ? (
                   repairPreview.changes.map((change, index) => {
@@ -2782,11 +2800,7 @@ function App() {
                       </article>
                     );
                   })
-                ) : (
-                  <p>
-                    No code changes were proposed. The project files remain unchanged.
-                  </p>
-                )}
+                ) : null}
 
                 {!repairApplied && repairPreview.files_changed > 0 && (
                   <div className="repair-approval-controls">
@@ -3562,7 +3576,11 @@ function App() {
 
                   {repairPreview && (
                     <section className="ai-result repair-preview">
-                      <h2>AI Repair Preview</h2>
+                      <h2>
+                        {repairPreview.status === "no_eligible_repair_targets"
+                          ? "Manual Fix Required"
+                          : "AI Repair Preview"}
+                      </h2>
 
                       <p>
                         <strong>Summary:</strong> {repairPreview.summary}
@@ -3577,16 +3595,13 @@ function App() {
                         {repairPreview.files_changed}
                       </p>
 
-                      <p>
-                        <strong>Repair ID:</strong> {repairPreview.repair_id}
-                      </p>
-
-                      {repairPreview.files_modified === false && (
-                        <p className="approval-message">
-                          Preview only. Your original project files have not
-                          been changed.
+                      {repairPreview.repair_id && (
+                        <p>
+                          <strong>Repair ID:</strong> {repairPreview.repair_id}
                         </p>
                       )}
+
+                      <RepairPreviewNotices preview={repairPreview} />
 
                       {repairPreview.changes?.length > 0 ? (
                         repairPreview.changes.map((change, index) => {
@@ -3616,12 +3631,7 @@ function App() {
                             </div>
                           );
                         })
-                      ) : (
-                        <p>
-                          Gemini did not propose any file changes. No files can
-                          be applied from this preview.
-                        </p>
-                      )}
+                      ) : null}
 
                       {repairPreview.files_changed > 0 && !repairApplied && (
                         <div className="repair-approval-controls">
@@ -3646,13 +3656,14 @@ function App() {
                         </div>
                       )}
 
-                      {repairPreview.files_changed === 0 && (
-                        <p className="error-message">
-                          No changes were proposed. Ask the AI debugger to
-                          analyze the problem or inspect the source code
-                          manually.
-                        </p>
-                      )}
+                      {repairPreview.status !== "no_eligible_repair_targets" &&
+                        repairPreview.files_changed === 0 &&
+                        !(repairPreview.rejected_changes?.length > 0) &&
+                        !(repairPreview.protected_test_issues?.length > 0) && (
+                          <p className="approval-message">
+                            Ask the AI debugger to analyze the problem or inspect the application source code manually.
+                          </p>
+                        )}
                     </section>
                   )}
 
