@@ -10,6 +10,9 @@ __pycache__/
 .env
 .env.*
 !.env.example
+backend/auth_data/
+*.sqlite3
+*.sqlite3-*
 
 # Node.js
 frontend/node_modules/
