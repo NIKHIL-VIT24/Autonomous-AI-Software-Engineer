@@ -461,10 +461,13 @@ def test_callback_asgi_middleware_redacts_access_log_and_preserves_validation(
 
 def test_auth_operation_lock_serializes_login_and_disconnect(tmp_path):
     store, _ = make_store(tmp_path)
-    assert store.acquire_auth_operation(now=100)
+    token = store.acquire_auth_operation(now=100)
+    assert token
     assert not store.acquire_auth_operation(now=101)
-    store.release_auth_operation()
-    assert store.acquire_auth_operation(now=101)
+    assert not store.release_auth_operation("wrong-token")
+    assert store.release_auth_operation(token)
+    next_token = store.acquire_auth_operation(now=101)
+    assert next_token and next_token != token
 
 
 def test_windows_acl_failure_is_reported_without_claiming_security(monkeypatch, tmp_path):
@@ -623,8 +626,9 @@ def test_callback_exchanges_code_server_side_and_stores_account(monkeypatch, tmp
     assert session["github_login"] == "devpilot-user"
     assert session["access_token"] == "private-access-token"
     assert "private-access-token" not in response.body.decode("utf-8")
-    assert store.acquire_auth_operation()
-    store.release_auth_operation()
+    lock_token = store.acquire_auth_operation()
+    assert lock_token
+    assert store.release_auth_operation(lock_token)
 
 
 @pytest.mark.parametrize("token_data", [

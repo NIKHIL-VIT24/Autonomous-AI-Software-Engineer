@@ -1,4 +1,5 @@
 import RepositoryAnalysisPanel from "../github/RepositoryAnalysisPanel";
+import GitHubWorkflowPanel from "../github/GitHubWorkflowPanel";
 
 export default function RepositoriesPage({
   projects,
@@ -148,6 +149,7 @@ export default function RepositoriesPage({
       </section>
 
       <RepositoryAnalysisPanel githubAuth={githubAuth} githubSelection={githubSelection} />
+      <GitHubWorkflowPanel githubAuth={githubAuth} githubSelection={githubSelection} />
     </>
   );
 }

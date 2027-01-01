@@ -47,7 +47,17 @@ authorize every project route against that ownership, and isolate project
 storage. Do not treat a connected GitHub account as authorization to access
 another user's local project data.
 
-The current application initializes Gemini-backed routers during backend
-startup. `google-genai` is now declared as a dependency, but `GEMINI_API_KEY`
-is still required by the existing startup path; GitHub authentication does not
-remove that application-level dependency.
+The current application initializes Gemini lazily through `backend/ai_client.py`;
+`GEMINI_API_KEY` is no longer required during startup for GitHub-only routes.
+
+## Required GitHub App Permissions for P3 Branch, Commit, Push & PR Workflows
+
+Configure the following repository permissions in your GitHub App settings before
+live-testing branch creation, commits, pushes, or pull requests:
+
+- **Contents:** Read & write (read repository trees/files; create blobs, trees, commits, and non-default branches)
+- **Pull requests:** Read & write (create and inspect pull requests; DevPilot never calls PR merge endpoints)
+- **Issues:** Read-only (retrieve issues for planning)
+- **Metadata:** Read-only (automatic)
+
+Never grant auto-merge permissions to DevPilot; pull request merging must remain manual.

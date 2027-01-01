@@ -76,18 +76,18 @@ This project aims to automate parts of the software development workflow using A
 
 
 
-Active development (P0 stabilization, P1 AI service layer, and P2 modular frontend integration complete; P3–P4 remaining).
+Active development (P0 stabilization, P1 AI service layer, P2 modular frontend integration, and P3 GitHub branch/commit/push/PR workflows complete; P4 remaining).
 
 Verified foundation includes:
 - Centralized lazy Gemini AI client (`backend/ai_client.py`) with configurable `GEMINI_MODEL`, timeout, and retry settings; GitHub-only routes start without `GEMINI_API_KEY`
 - Structured JSON code review integrated with canonical `findings` and deterministic backend Project Health scoring
 - Safe preview-first documentation generator (`POST /generate-documentation-preview`, `POST /apply-documentation`, `POST /rollback-documentation`) with backups and SHA-256 verification
-- FastAPI backend (45 OpenAPI paths / 48 HTTP operations, including `/ai/status`) with async-safe `asyncio.to_thread` wrappers for blocking AI, dependency, and pytest operations
-- Modular React + Vite dashboard (`components/layout`, `findings`, `github`, `documentation`, `optimization`, `repair`, `pages`, `services/api.js`) featuring Unified Findings filtering, GitHub Repository Analysis, Saved Issue Plans, Preview-First Docs, real Optimization Cancel (`AbortController` + `approved: false`), Repair Verification/Rollback cards, and Repositories/Tasks/Settings pages
-- GitHub App OAuth (PKCE, encrypted SQLite storage, CSRF, Windows ACL readback verification), repository listing/selection, repository analysis, AI issue analysis/planning, and isolated local code-change previews (mock-tested; requires local `.env` GitHub App credentials for live use)
+- Hardened GitHub workflows: fenced `auth_operation_lock`, owner-scoped code-change listing (`GET /auth/github/issue-code-changes`), hash-verified manual rollback (`POST /auth/github/issue-code-changes/{id}/rollback`), non-default branch creation, no-force-push commit/push of approved files only, and duplicate-safe PR creation/inspection (**no auto-merge**)
+- FastAPI backend (51 OpenAPI paths / 56 HTTP operations) with async-safe `asyncio.to_thread` wrappers
+- Modular React + Vite dashboard with Unified Findings filtering, GitHub Repository Analysis, Saved Issue Plans, Branch/Commit/Push/PR UI, Preview-First Docs, real Optimization Cancel, Repair Verification/Rollback cards, and Repositories/Tasks/Settings pages
 - Automated pytest suite scoped via `pytest.ini` (`pytest -q`)
 
-See `GITHUB_AUTH_STAGE1.md` and `STAGE1_SECURITY_AUDIT.md` for authentication setup and security audit notes.
+See `GITHUB_AUTH_STAGE1.md` and `STAGE1_SECURITY_AUDIT.md` for authentication setup, required GitHub App permissions, and security audit notes.
 
 
 
