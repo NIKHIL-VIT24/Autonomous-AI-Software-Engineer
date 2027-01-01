@@ -524,19 +524,32 @@ function App() {
     }
   };
 
-  // AI Project Health Score Calculation
+  // AI Project Health Score Calculation (prefers structured backend scores)
   const calculateProjectHealthScore = (result) => {
+    if (
+      result?.health_score &&
+      typeof result.health_score.complete === "boolean"
+    ) {
+      return result.health_score;
+    }
+
     const checks = result?.health_checks;
 
     if (!checks) {
       return { complete: false, score: null, breakdown: {} };
     }
 
+    const structuredReviewScore = checks.code_review?.result?.score;
     const reviewText = checks.code_review?.result?.review || "";
     const reviewMatch = reviewText.match(
       /\*\*Score:\*\*\s*(\d+(?:\.\d+)?)\s*\/\s*100/i
     );
-    const reviewScore = reviewMatch ? Number(reviewMatch[1]) : null;
+    const reviewScore =
+      typeof structuredReviewScore === "number" && Number.isFinite(structuredReviewScore)
+        ? structuredReviewScore
+        : reviewMatch
+        ? Number(reviewMatch[1])
+        : null;
 
     const testResult = checks.testing?.result;
     const testingScore =
@@ -1373,14 +1386,17 @@ function App() {
     runResult &&
     (runResult.return_code !== 0 || runResult.timed_out === true);
 
-  // Extract score from the AI review report
+  // Prefer structured review score from the backend; fall back to legacy prose
   const reviewScoreMatch = reviewResult?.review?.match(
     /Score:\s*\**\s*(\d{1,3})\s*\/\s*100/i
   );
 
-  const reviewScore = reviewScoreMatch
-    ? Math.min(100, Math.max(0, Number(reviewScoreMatch[1])))
-    : null;
+  const reviewScore =
+    typeof reviewResult?.score === "number" && Number.isFinite(reviewResult.score)
+      ? Math.min(100, Math.max(0, reviewResult.score))
+      : reviewScoreMatch
+      ? Math.min(100, Math.max(0, Number(reviewScoreMatch[1])))
+      : null;
 
   const reviewScoreLabel =
     reviewScore === null
@@ -2638,7 +2654,7 @@ function App() {
                         </h2>
                         <p>
                           Score:{" "}
-                          {healthResult.health_checks?.code_review?.result?.review?.match(/\*\*Score:\*\*\s*(\d+\/100)/)?.[1] || "Not available"}
+                          {typeof healthResult.health_checks?.code_review?.result?.score === "number" ? `${healthResult.health_checks.code_review.result.score}/100` : healthResult.health_checks?.code_review?.result?.review?.match(/\*\*Score:\*\*\s*(\d+\/100)/i)?.[1] || "Not available"}
                         </p>
                         <p>
                           Files reviewed:{" "}

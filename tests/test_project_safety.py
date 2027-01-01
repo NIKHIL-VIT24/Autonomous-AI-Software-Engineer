@@ -38,16 +38,13 @@ def test_generation_rejects_path_traversal_without_writing_outside(
     isolated_project_storage, monkeypatch, tmp_path
 ):
     projects_root, _, _ = isolated_project_storage
-    monkeypatch.setattr(
-        main,
-        "client",
-        FakeGeminiClient(
-            {
-                "project_name": "safe_project",
-                "files": [{"path": "../outside.py", "content": "secret = True"}],
-            }
-        ),
+    fake = FakeGeminiClient(
+        {
+            "project_name": "safe_project",
+            "files": [{"path": "../outside.py", "content": "secret = True"}],
+        }
     )
+    monkeypatch.setattr(main.ai_client, "generate_content", fake.models.generate_content)
     outside_file = tmp_path / "outside.py"
 
     with pytest.raises(HTTPException) as error:
@@ -62,16 +59,13 @@ def test_generation_rejects_sensitive_credential_paths(
     isolated_project_storage, monkeypatch
 ):
     projects_root, _, _ = isolated_project_storage
-    monkeypatch.setattr(
-        main,
-        "client",
-        FakeGeminiClient(
-            {
-                "project_name": "safe_project",
-                "files": [{"path": "config/api_keys.txt", "content": "secret"}],
-            }
-        ),
+    fake = FakeGeminiClient(
+        {
+            "project_name": "safe_project",
+            "files": [{"path": "config/api_keys.txt", "content": "secret"}],
+        }
     )
+    monkeypatch.setattr(main.ai_client, "generate_content", fake.models.generate_content)
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.generate_project(main.TaskRequest(task="test task")))

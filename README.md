@@ -76,10 +76,12 @@ This project aims to automate parts of the software development workflow using A
 
 
 
-Active development (P0 stabilization complete; P1–P4 in progress).
+Active development (P0 stabilization and P1 AI service layer complete; P2–P4 in progress).
 
 Verified foundation includes:
-- FastAPI backend (41 OpenAPI paths / 44 HTTP operations) with Gemini AI integration
+- Centralized lazy Gemini AI client (`backend/ai_client.py`) with configurable `GEMINI_MODEL`, timeout, and retry settings; GitHub-only routes start without `GEMINI_API_KEY`
+- Structured JSON code review integrated with canonical `findings` and deterministic backend Project Health scoring
+- FastAPI backend (42 OpenAPI paths / 45 HTTP operations, including `/ai/status`) with async-safe `asyncio.to_thread` wrappers for blocking AI, dependency, and pytest operations
 - React + Vite dashboard with project planning, generation, explorer, execution, debugging, auto-repair with verification/rollback, code review, optimization, security scanning, dependency analysis, unit testing, and project health
 - GitHub App OAuth (PKCE, encrypted SQLite storage, CSRF, Windows ACL readback verification), repository listing/selection, repository analysis, AI issue analysis/planning, and isolated local code-change previews (mock-tested; requires local `.env` GitHub App credentials for live use)
 - Automated pytest suite scoped via `pytest.ini` (`pytest -q`)

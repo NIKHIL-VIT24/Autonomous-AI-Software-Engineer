@@ -293,18 +293,12 @@ def test_confirmed_code_review_finding_creates_preview_without_editing_source(
     }
     observed = {}
 
-    class FakeModels:
-        def generate_content(self, **kwargs):
-            observed["prompt"] = kwargs["contents"]
-            return type("Response", (), {"text": json.dumps(generated_content)})()
-
-    class FakeClient:
-        def __init__(self, **kwargs):
-            self.models = FakeModels()
+    def fake_generate(**kwargs):
+        observed["prompt"] = kwargs["contents"]
+        return type("Response", (), {"text": json.dumps(generated_content)})()
 
     monkeypatch.setattr(auto_repair, "review_project", fake_review)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(auto_repair.genai, "Client", FakeClient)
+    monkeypatch.setattr(auto_repair.ai_client, "generate_content", fake_generate)
 
     result = asyncio.run(
         auto_repair.prepare_bug_fix(
@@ -346,17 +340,11 @@ def test_unconfirmed_review_finding_does_not_create_fake_repair(
         ],
     }
 
-    class FakeModels:
-        def generate_content(self, **kwargs):
-            return type("Response", (), {"text": json.dumps(generated_content)})()
-
-    class FakeClient:
-        def __init__(self, **kwargs):
-            self.models = FakeModels()
+    def fake_generate(**kwargs):
+        return type("Response", (), {"text": json.dumps(generated_content)})()
 
     monkeypatch.setattr(auto_repair, "review_project", fake_review)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(auto_repair.genai, "Client", FakeClient)
+    monkeypatch.setattr(auto_repair.ai_client, "generate_content", fake_generate)
 
     result = asyncio.run(
         auto_repair.prepare_bug_fix(
