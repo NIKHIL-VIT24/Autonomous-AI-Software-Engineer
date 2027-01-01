@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiJson } from "../../services/api";
 import FindingsPanel from "../findings/FindingsPanel";
+import RepairPreviewNotices from "../repair/RepairPreviewNotices";
 
 const PIPELINE_STAGES = [
   "Task",
@@ -221,9 +222,19 @@ export default function AutonomousWorkflowPanel({ selectedProject, onNavigate, o
 
           {activeRun.repair_preview && (
             <div className="repair-change">
-              <h4>Repair Preview Ready</h4>
+              <h4>
+                {activeRun.repair_preview.status === "no_eligible_repair_targets"
+                  ? "Manual Fix Required — No Eligible Repair Targets"
+                  : activeRun.repair_preview.files_changed > 0
+                    ? "Repair Preview Ready"
+                    : "Repair Preview — No Changes Proposed"}
+              </h4>
               <p>{activeRun.repair_preview.summary}</p>
               <p><strong>Proposed files changed:</strong> {activeRun.repair_preview.files_changed}</p>
+              {activeRun.repair_preview.repair_id && (
+                <p><strong>Repair ID:</strong> <code>{activeRun.repair_preview.repair_id}</code></p>
+              )}
+              <RepairPreviewNotices preview={activeRun.repair_preview} />
             </div>
           )}
 

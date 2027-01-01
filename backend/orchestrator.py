@@ -380,6 +380,19 @@ async def _advance_locked_run(run_id: str, request: AdvanceRunRequest, lock_toke
                             ),
                         )
                     )
+                elif not repair_preview.get("repair_id") or not repair_preview.get("changes"):
+                    run["status"] = "awaiting_manual_verification"
+                    run["current_stage"] = "verification"
+                    run["steps"].append(
+                        _step_record(
+                            "repair_preview",
+                            "unavailable",
+                            repair_preview.get(
+                                "message",
+                                "No applicable application-code repair changes were proposed.",
+                            ),
+                        )
+                    )
                 else:
                     run["status"] = "awaiting_repair_approval"
                     run["current_stage"] = "repair"
