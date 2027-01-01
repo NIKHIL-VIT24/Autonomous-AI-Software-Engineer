@@ -554,7 +554,8 @@ def test_missing_persisted_refresh_expiry_fails_closed(monkeypatch, tmp_path):
 
 def test_frontend_api_origin_is_configurable_and_disconnect_text_distinguishes_remote_state():
     source = open("frontend/src/App.jsx", encoding="utf-8").read()
-    assert 'import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"' in source
+    api_source = open("frontend/src/services/api.js", encoding="utf-8").read()
+    assert 'import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"' in source + api_source
     assert 'credentials: "include"' in source
     assert "GitHub authorization was revoked." in source
     assert "GitHub revocation could not be confirmed" in source

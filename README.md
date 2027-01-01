@@ -76,13 +76,14 @@ This project aims to automate parts of the software development workflow using A
 
 
 
-Active development (P0 stabilization and P1 AI service layer complete; P2–P4 in progress).
+Active development (P0 stabilization, P1 AI service layer, and P2 modular frontend integration complete; P3–P4 remaining).
 
 Verified foundation includes:
 - Centralized lazy Gemini AI client (`backend/ai_client.py`) with configurable `GEMINI_MODEL`, timeout, and retry settings; GitHub-only routes start without `GEMINI_API_KEY`
 - Structured JSON code review integrated with canonical `findings` and deterministic backend Project Health scoring
-- FastAPI backend (42 OpenAPI paths / 45 HTTP operations, including `/ai/status`) with async-safe `asyncio.to_thread` wrappers for blocking AI, dependency, and pytest operations
-- React + Vite dashboard with project planning, generation, explorer, execution, debugging, auto-repair with verification/rollback, code review, optimization, security scanning, dependency analysis, unit testing, and project health
+- Safe preview-first documentation generator (`POST /generate-documentation-preview`, `POST /apply-documentation`, `POST /rollback-documentation`) with backups and SHA-256 verification
+- FastAPI backend (45 OpenAPI paths / 48 HTTP operations, including `/ai/status`) with async-safe `asyncio.to_thread` wrappers for blocking AI, dependency, and pytest operations
+- Modular React + Vite dashboard (`components/layout`, `findings`, `github`, `documentation`, `optimization`, `repair`, `pages`, `services/api.js`) featuring Unified Findings filtering, GitHub Repository Analysis, Saved Issue Plans, Preview-First Docs, real Optimization Cancel (`AbortController` + `approved: false`), Repair Verification/Rollback cards, and Repositories/Tasks/Settings pages
 - GitHub App OAuth (PKCE, encrypted SQLite storage, CSRF, Windows ACL readback verification), repository listing/selection, repository analysis, AI issue analysis/planning, and isolated local code-change previews (mock-tested; requires local `.env` GitHub App credentials for live use)
 - Automated pytest suite scoped via `pytest.ini` (`pytest -q`)
 

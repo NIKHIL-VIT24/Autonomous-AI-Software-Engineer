@@ -933,3 +933,150 @@ main.main .file-item {
     padding: 16px;
   }
 }
+
+/* =========================================
+   P2: UNIFIED FINDINGS, DIFFS & BUTTON ROWS
+========================================= */
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.findings-panel {
+  margin-top: 22px;
+}
+
+.findings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.findings-subtitle {
+  color: #aab2c5;
+  font-size: 13px;
+  margin: 4px 0 0;
+}
+
+.findings-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.findings-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.findings-filters select {
+  background: #0b1425;
+  color: #f8fafc;
+  border: 1px solid #34445e;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.findings-empty {
+  color: #aab2c5;
+  font-style: italic;
+  margin: 8px 0 0;
+}
+
+.findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.finding-card {
+  background: #0b1425;
+  border: 1px solid #26354d;
+  border-radius: 10px;
+  padding: 16px;
+  color: #e2e8f0;
+}
+
+.finding-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.finding-card-top h4 {
+  margin: 0;
+  color: #ff9a45;
+  font-size: 16px;
+}
+
+.finding-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.finding-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.finding-badge.neutral {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid #475569;
+}
+
+.finding-meta {
+  color: #94a3b8;
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.finding-evidence summary {
+  cursor: pointer;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.finding-recommendation {
+  margin: 10px 0 0;
+  color: #dbeafe;
+  font-size: 13px;
+}
+
+@media (max-width: 650px) {
+  .button-row button {
+    width: 100%;
+  }
+
+  .findings-filters {
+    width: 100%;
+  }
+}

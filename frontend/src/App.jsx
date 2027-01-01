@@ -1,8 +1,15 @@
 ﻿
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./App.css";
-
-const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+import { API_URL } from "./services/api";
+import MainLayout from "./components/layout/MainLayout";
+import FindingsPanel from "./components/findings/FindingsPanel";
+import DocumentationGenerator from "./components/documentation/DocumentationGenerator";
+import CodeOptimization from "./components/optimization/CodeOptimization";
+import RepairVerificationCard from "./components/repair/RepairVerificationCard";
+import RepositoriesPage from "./components/pages/RepositoriesPage";
+import TasksPage from "./components/pages/TasksPage";
+import SettingsPage from "./components/pages/SettingsPage";
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("Checking...");
@@ -124,6 +131,46 @@ function App() {
   const [healthResult, setHealthResult] = useState(null);
   const [healthError, setHealthError] = useState("");
   const [showAutoBugFix, setShowAutoBugFix] = useState(false);
+  const [activeView, setActiveView] = useState("dashboard");
+  const [activityLog, setActivityLog] = useState([]);
+  const [optimizationCancelling, setOptimizationCancelling] = useState(false);
+  const [optimizationNotice, setOptimizationNotice] = useState("");
+  const optimizationAbortRef = useRef(null);
+
+  const recordActivity = (action) => {
+    setActivityLog((prev) => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, action, timestamp: new Date().toISOString() },
+      ...prev.slice(0, 49),
+    ]);
+  };
+
+  const selectView = (view) => {
+    setActiveView(view);
+    setShowCodeReview(view === "code_review");
+    setShowCodeOptimization(view === "code_optimization");
+    setShowSecurityScanner(view === "security_scanner");
+    setShowDependencyAnalyzer(view === "dependency_analyzer");
+    setShowUnitTesting(view === "unit_testing");
+    setShowProjectHealth(view === "project_health");
+    setShowAutoBugFix(view === "auto_bug_fix");
+  };
+
+  const refreshSelectedProjectFiles = async () => {
+    if (!selectedProject?.project_id) return;
+    try {
+      const filesResponse = await fetch(`${API_URL}/projects/${selectedProject.project_id}/files`);
+      const filesData = await filesResponse.json();
+      if (filesResponse.ok) {
+        setProjectFiles(filesData.files || []);
+        if (selectedFile) {
+          const updated = (filesData.files || []).find((file) => file.file_path === selectedFile.file_path);
+          if (updated) setSelectedFile(updated);
+        }
+      }
+    } catch {
+      // leave current view intact
+    }
+  };
 
 
   // Load projects
@@ -1236,20 +1283,24 @@ function App() {
       return;
     }
 
+    if (optimizationAbortRef.current) {
+      optimizationAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    optimizationAbortRef.current = controller;
+
     setOptimizationLoading(true);
     setOptimizationError("");
+    setOptimizationNotice("");
     setOptimizationResult(null);
     setOptimizationApplyResult(null);
 
     try {
       const response = await fetch(`${API_URL}/optimize-code`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          project_id: selectedProject.project_id,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: selectedProject.project_id }),
+        signal: controller.signal,
       });
 
       const data = await response.json();
@@ -1259,10 +1310,50 @@ function App() {
       }
 
       setOptimizationResult(data);
+      recordActivity(`Generated optimization preview for ${selectedProject.project_name}`);
     } catch (error) {
-      setOptimizationError(error.message || "Could not optimize the project.");
+      if (error.name === "AbortError") {
+        setOptimizationNotice("Optimization request cancelled in the browser before results returned.");
+      } else {
+        setOptimizationError(error.message || "Could not optimize the project.");
+      }
     } finally {
+      if (optimizationAbortRef.current === controller) {
+        optimizationAbortRef.current = null;
+      }
       setOptimizationLoading(false);
+    }
+  };
+
+  // Cancel either an in-flight preview request or a pending backend preview.
+  const handleCancelOptimization = async () => {
+    if (optimizationLoading && optimizationAbortRef.current) {
+      optimizationAbortRef.current.abort();
+      return;
+    }
+    if (!selectedProject?.project_id || optimizationResult?.status !== "preview_ready") {
+      return;
+    }
+    setOptimizationCancelling(true);
+    setOptimizationError("");
+    setOptimizationNotice("");
+    try {
+      const response = await fetch(`${API_URL}/apply-optimization`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: selectedProject.project_id, approved: false }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== "cancelled") {
+        throw new Error(data.detail || "Backend could not confirm optimization cancellation.");
+      }
+      setOptimizationResult(null);
+      setOptimizationNotice(data.message || "Optimization preview cancelled and discarded.");
+      recordActivity(`Cancelled optimization preview for ${selectedProject.project_name}`);
+    } catch (error) {
+      setOptimizationError(error.message || "Could not cancel the optimization preview.");
+    } finally {
+      setOptimizationCancelling(false);
     }
   };
 
@@ -1444,202 +1535,29 @@ function App() {
     Low: { color: "#263b63", background: "#eef2fa", border: "#b8c5df" },
   };
 
+  const viewMeta = {
+    dashboard: { title: "Dashboard", subtitle: "Welcome to your AI software engineering workspace." },
+    repositories: { title: "Repositories", subtitle: "Manage local generated projects and analyze connected GitHub repositories." },
+    tasks: { title: "Tasks & Plans", subtitle: "Review session activity and saved owner-scoped GitHub issue plans." },
+    code_review: { title: "AI Code Review", subtitle: "Analyze your generated projects with AI and inspect evidence-verified findings." },
+    code_optimization: { title: "AI Code Optimization", subtitle: "Find meaningful improvements, review proposed changes, and apply or cancel safely." },
+    security_scanner: { title: "AI Security Scanner", subtitle: "Scan your projects for potential security vulnerabilities." },
+    dependency_analyzer: { title: "AI Dependency Analyzer", subtitle: "Analyze project dependencies, check package versions, and identify known vulnerabilities." },
+    unit_testing: { title: "AI Unit Testing", subtitle: "Generate and execute automated unit tests for your projects." },
+    project_health: { title: "AI Project Health Dashboard", subtitle: "Check code quality, testing, security, dependencies, and unified canonical findings." },
+    auto_bug_fix: { title: "AI Auto Bug Fixing", subtitle: "Find project bugs, review a proposed fix, approve it explicitly, then inspect test verification." },
+    documentation: { title: "AI Documentation Generator", subtitle: "Generate README.md previews, review changes, save with backups, or roll back safely." },
+    settings: { title: "Settings", subtitle: "Inspect AI provider configuration, backend health, and GitHub connection status." },
+  };
+  const activeMeta = viewMeta[activeView] || viewMeta.dashboard;
+
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <h2>DevPilot AI</h2>
-        <p className="subtitle">AI Software Engineer</p>
-
-        <nav>
-          <p
-            className={
-              !showCodeReview &&
-              !showUnitTesting &&
-              !showCodeOptimization &&
-              !showSecurityScanner &&
-              !showDependencyAnalyzer &&
-              !showProjectHealth &&
-              !showAutoBugFix
-                ? "active"
-                : ""
-            }
-            onClick={() => {
-              setShowCodeReview(false);
-              setShowUnitTesting(false);
-              setShowCodeOptimization(false);
-              setShowSecurityScanner(false);
-              setShowDependencyAnalyzer(false);
-              setShowProjectHealth(false);
-              setShowAutoBugFix(false);
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            Dashboard
-          </p>
-
-          <p>Repositories</p>
-          <p>Tasks</p>
-
-          <p
-            className={showCodeReview ? "active" : ""}
-            onClick={() => {
-  setShowCodeReview(true);
-  setShowUnitTesting(false);
-  setShowCodeOptimization(false);
-  setShowSecurityScanner(false);
-  setShowDependencyAnalyzer(false);
-  setShowProjectHealth(false);
-  setShowAutoBugFix(false);
-}}
-            style={{ cursor: "pointer" }}
-          >
-            Code Reviews
-          </p>
-
-          <p
-            className={showCodeOptimization ? "active" : ""}
-            onClick={() => {
-  setShowCodeOptimization(true);
-  setShowCodeReview(false);
-  setShowUnitTesting(false);
-  setShowSecurityScanner(false);
-  setShowDependencyAnalyzer(false);
-  setShowProjectHealth(false);
-  setShowAutoBugFix(false);
-}}
-            style={{ cursor: "pointer" }}
-          >
-            Code Optimization
-          </p>
-
-
-          <p
-            className={showSecurityScanner ? "active" : ""}
-           onClick={() => {
-  setShowSecurityScanner(true);
-  setShowCodeReview(false);
-  setShowUnitTesting(false);
-  setShowCodeOptimization(false);
-  setShowDependencyAnalyzer(false);
-  setShowProjectHealth(false);
-  setShowAutoBugFix(false);
-}}
-            style={{ cursor: "pointer" }}
-          >
-            Security Scanner
-          </p>
-
-
-          <p
-            className={showDependencyAnalyzer ? "active" : ""}
-            onClick={() => {
-              setShowDependencyAnalyzer(true);
-              setShowSecurityScanner(false);
-              setShowCodeReview(false);
-              setShowUnitTesting(false);
-              setShowCodeOptimization(false);
-              setShowProjectHealth(false);
-              setShowAutoBugFix(false);
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            Dependency Analyzer
-          </p>
-
-
-
-          <p
-            className={showUnitTesting ? "active" : ""}
-            onClick={() => {
-  setShowUnitTesting(true);
-  setShowCodeReview(false);
-  setShowCodeOptimization(false);
-  setShowSecurityScanner(false);
-  setShowDependencyAnalyzer(false);
-  setShowProjectHealth(false);
-  setShowAutoBugFix(false);
-}}
-            style={{ cursor: "pointer" }}
-          >
-            Unit Testing
-          </p>
-
-          <p
-            className={showProjectHealth ? "active" : ""}
-            onClick={() => {
-              setShowProjectHealth(true);
-              setShowDependencyAnalyzer(false);
-              setShowSecurityScanner(false);
-              setShowCodeReview(false);
-              setShowUnitTesting(false);
-              setShowCodeOptimization(false);
-              setShowAutoBugFix(false);
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            Project Health
-          </p>
-
-          <p
-            className={showAutoBugFix ? "active" : ""}
-            onClick={() => {
-              setShowAutoBugFix(true);
-              setShowProjectHealth(false);
-              setShowDependencyAnalyzer(false);
-              setShowSecurityScanner(false);
-              setShowCodeReview(false);
-              setShowUnitTesting(false);
-              setShowCodeOptimization(false);
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            AI Auto Bug Fixing
-          </p>
-          <p>Settings</p>
-        </nav>
-      </aside>
-
-      <main className="main">
-        <header>
-          <h1>
-            {showAutoBugFix
-              ? "AI Auto Bug Fixing"
-              : showProjectHealth
-              ? "AI Project Health Dashboard"
-              : showDependencyAnalyzer
-              ? "AI Dependency Analyzer"
-              : showSecurityScanner
-              ? "AI Security Scanner"
-              : showCodeReview
-              ? "AI Code Review"
-              : showUnitTesting
-              ? "AI Unit Testing"
-              : showCodeOptimization
-              ? "AI Code Optimization"
-              : "Dashboard"}
-          </h1>
-
-          
-<p>
-  {showAutoBugFix
-    ? "Find project bugs, review a proposed fix, approve it explicitly, then inspect test verification."
-    : showProjectHealth
-    ? "Check code quality, testing, security, dependencies, and project health."
-    : showDependencyAnalyzer
-    ? "Analyze project dependencies, check package versions, and identify known vulnerabilities."
-    : showSecurityScanner
-    ? "Scan your projects for potential security vulnerabilities."
-    : showCodeReview
-    ? "Analyze your generated projects with AI and identify code quality issues."
-    : showUnitTesting
-    ? "Generate and execute automated unit tests for your projects."
-    : showCodeOptimization
-    ? "Find meaningful improvements, review proposed changes, and apply them safely."
-    : "Welcome to your AI software engineering workspace."}
-</p>
-
-        </header>
-
+    <MainLayout
+      activeView={activeView}
+      onSelectView={selectView}
+      title={activeMeta.title}
+      subtitle={activeMeta.subtitle}
+    >
         {/* AI Code Review Page */}
         {showCodeReview && (
           <section className="welcome">
@@ -1813,6 +1731,12 @@ function App() {
                   {reviewResult.review}
                 </pre>
 
+                <FindingsPanel
+                  title="Verified Code Review Findings"
+                  findings={reviewResult.findings || []}
+                  emptyMessage="No code review findings had verifiable source evidence."
+                />
+
                 <p className="approval-message">
                   This review provides recommendations only. Your original
                   project files have not been modified.
@@ -1824,235 +1748,26 @@ function App() {
 
         {/* AI Code Optimization Page */}
         {showCodeOptimization && (
-          <section className="welcome">
-            <h2>AI Code Optimization System</h2>
-
-            <p>
-              DevPilot AI analyzes your selected project and looks for meaningful
-              improvements. It shows a preview first; your source files are not
-              changed unless you approve the optimization.
-            </p>
-
-            <div className="task-form">
-              <h3>Selected Project</h3>
-
-              {selectedProject ? (
-                <div className="ai-result">
-                  <p>
-                    <strong>Project:</strong> {selectedProject.project_name}
-                  </p>
-                  <p>
-                    <strong>Project ID:</strong> {selectedProject.project_id}
-                  </p>
-                  <p>
-                    <strong>Files loaded:</strong> {projectFiles.length}
-                  </p>
-                </div>
-              ) : (
-                <p className="error-message">
-                  No project selected. Return to Dashboard and select a project
-                  in Project Explorer first.
-                </p>
-              )}
-
-
-
-
-              <button
-                type="button"
-                onClick={handleOptimizeCode}
-                disabled={
-                  !selectedProject ||
-                  optimizationLoading ||
-                  optimizationApplying ||
-                  filesLoading
-                }
-              >
-                {optimizationLoading
-                  ? "Analyzing Code..."
-                  : "1. Analyze & Optimize Code"}
-              </button>
-
-              <p className="run-security-note">
-                Optimization is preview-only at first. Review the proposed code
-                before approving any changes.
-              </p>
-            </div>
-
-            {optimizationError && (
-              <div className="error-message">
-                <strong>Optimization error:</strong> {optimizationError}
-              </div>
-            )}
-
-            {optimizationResult?.status === "no_changes" && (
-              <section className="ai-result">
-                <h2>No Meaningful Optimizations Needed</h2>
-                <p>{optimizationResult.message}</p>
-
-                {optimizationResult.analysis && (
-                  <>
-                    <h3>AI Analysis</h3>
-                    <pre>{optimizationResult.analysis}</pre>
-                  </>
-                )}
-
-                <p className="approval-message">
-                  Your original project files have not been modified. This is a
-                  valid result when the project is already efficient for its
-                  current size and purpose.
-                </p>
-              </section>
-            )}
-
-            {optimizationResult?.status === "preview_ready" && (
-              <section className="ai-result">
-                <h2>AI Optimization Preview Ready</h2>
-
-                <p>
-                  <strong>Project:</strong>{" "}
-                  {selectedProject?.project_name}
-                </p>
-                <p>
-                  <strong>Files proposed for change:</strong>{" "}
-                  {optimizationChangedCount}
-                </p>
-
-                {optimizationResult.analysis && (
-                  <>
-                    <h3>Optimization Analysis</h3>
-                    <pre>{optimizationResult.analysis}</pre>
-                  </>
-                )}
-
-                {optimizationPreviewEntries.length > 0 ? (
-                  optimizationPreviewEntries.map((change, index) => {
-                    const originalFile = projectFiles.find(
-                      (file) => file.file_path === change.path
-                    );
-                    const originalCode =
-                      change.original_code ??
-                      change.original_content ??
-                      originalFile?.content ??
-                      "Original source is not available in the current Project Explorer view.";
-                    const optimizedCode =
-                      change.optimized_code ??
-                      change.optimized_content ??
-                      change.proposed_content ??
-                      change.new_code ??
-                      "The API did not include optimized source for this file.";
-
-                    return (
-                      <div
-                        className="repair-change"
-                        key={`${change.path}-${index}`}
-                      >
-                        <h3>{change.path}</h3>
-
-                        {change.reason && (
-                          <p>
-                            <strong>Reason:</strong> {change.reason}
-                          </p>
-                        )}
-
-                        <h4>Original Code</h4>
-                        <pre>{originalCode}</pre>
-
-                        <h4>Proposed Optimized Code</h4>
-                        <pre>{optimizedCode}</pre>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <p>
-                    The optimization analysis completed, but no file-by-file
-                    preview was returned. Do not apply changes without a
-                    reviewable preview.
-                  </p>
-                )}
-
-                {optimizationChangedCount > 0 &&
-                  optimizationPreviewEntries.length > 0 &&
-                  !optimizationApplyResult && (
-                    <div className="repair-approval-controls">
-                      <h3>Approval Required</h3>
-                      <p>
-                        Review the proposed changes carefully. If you approve,
-                        the backend will back up the original files before
-                        applying the optimization.
-                      </p>
-
-                      <button
-                        type="button"
-                        className="approve-button"
-                        onClick={handleApplyOptimization}
-                        disabled={optimizationApplying || optimizationLoading}
-                      >
-                        {optimizationApplying
-                          ? "Applying Approved Optimization..."
-                          : "Approve & Apply Optimization"}
-                      </button>
-                    </div>
-                  )}
-
-                {optimizationChangedCount === 0 && (
-                  <p className="approval-message">
-                    No files need to be changed. Your project remains untouched.
-                  </p>
-                )}
-              </section>
-            )}
-
-            {optimizationApplyResult && (
-              <section className="ai-result project-success">
-                <h2>Optimization Applied Successfully!</h2>
-
-                <p>
-                  <strong>Status:</strong>{" "}
-                  {optimizationApplyResult.status || "success"}
-                </p>
-
-                {optimizationApplyResult.files_modified && (
-                  <p>
-                    <strong>Files modified:</strong>{" "}
-                    {Array.isArray(optimizationApplyResult.files_modified)
-                      ? optimizationApplyResult.files_modified.join(", ")
-                      : optimizationApplyResult.files_modified}
-                  </p>
-                )}
-
-                {optimizationApplyResult.backup_location && (
-                  <>
-                    <p>
-                      <strong>Backup location:</strong>
-                    </p>
-                    <pre>{optimizationApplyResult.backup_location}</pre>
-                  </>
-                )}
-
-                <p>
-                  {optimizationApplyResult.message ||
-                    "The approved optimization has been applied."}
-                </p>
-
-                <p className="approval-message">
-                  Project Explorer files have been refreshed. Run the project
-                  and its unit tests to verify the changes.
-                </p>
-
-                <button
-                  type="button"
-                  className="run-project-button"
-                  onClick={handleRunProject}
-                  disabled={runLoading || optimizationApplying}
-                >
-                  {runLoading ? "Running Project..." : "▶ Run Project to Verify"}
-                </button>
-              </section>
-            )}
-          </section>
+          <CodeOptimization
+            selectedProject={selectedProject}
+            projectFiles={projectFiles}
+            filesLoading={filesLoading}
+            optimizationLoading={optimizationLoading}
+            optimizationApplying={optimizationApplying}
+            optimizationCancelling={optimizationCancelling}
+            optimizationResult={optimizationResult}
+            optimizationError={optimizationError}
+            optimizationNotice={optimizationNotice}
+            optimizationApplyResult={optimizationApplyResult}
+            optimizationPreviewEntries={optimizationPreviewEntries}
+            optimizationChangedCount={optimizationChangedCount}
+            onOptimize={handleOptimizeCode}
+            onApply={handleApplyOptimization}
+            onCancel={handleCancelOptimization}
+            onRunProject={handleRunProject}
+            runLoading={runLoading}
+          />
         )}
-
 
         {/* AI Security Scanner Page */}
         {showSecurityScanner && (
@@ -2180,6 +1895,12 @@ function App() {
                       "No issues were detected by the configured security checks."}
                   </p>
                 )}
+
+                <FindingsPanel
+                  title="Canonical Security Findings"
+                  findings={securityScanResult.canonical_findings || []}
+                  emptyMessage="No canonical security findings detected."
+                />
 
                 <p className="run-security-note">
                   This scanner performs configured static checks. A clean
@@ -2362,6 +2083,12 @@ function App() {
                   </p>
                 )}
 
+                <FindingsPanel
+                  title="Canonical Dependency Findings"
+                  findings={dependencyResult.findings || []}
+                  emptyMessage="No undeclared packages or vulnerability findings reported."
+                />
+
                 <p className="run-security-note">
                   Vulnerability results depend on the available PyPI and OSV
                   data. An unavailable check does not mean a package is safe.
@@ -2538,6 +2265,12 @@ function App() {
                     <pre>{testRunResult.stderr}</pre>
                   </>
                 )}
+
+                <FindingsPanel
+                  title="Actionable Test Failure Findings"
+                  findings={testRunResult.findings || []}
+                  emptyMessage="No actionable test failure findings were reported."
+                />
               </section>
             )}
           </section>
@@ -2744,6 +2477,12 @@ function App() {
                         {healthResult.message}
                       </p>
                     </section>
+
+                    <FindingsPanel
+                      title="Unified Project Findings (Deduplicated)"
+                      findings={healthResult.findings || []}
+                      emptyMessage="No canonical findings were aggregated across the completed checks."
+                    />
 
                     <details style={{ marginTop: "20px" }}>
                       <summary style={{ cursor: "pointer", fontWeight: "bold" }}>
@@ -3011,95 +2750,71 @@ function App() {
             )}
 
             {repairApplied && applyResult && (
-              <section className="ai-result project-success">
-                <h2>Fix Applied</h2>
-                <p><strong>Files modified:</strong> {applyResult.files_modified?.join(", ")}</p>
-                <p><strong>Backup location:</strong></p>
-                <pre>{applyResult.backup_location}</pre>
-                <p>{applyResult.message}</p>
-
-                <section className="card" style={{ marginTop: "18px" }}>
-                  <h3>Post-repair verification</h3>
-                  {applyResult.verification ? (
-                    <>
-                      <p
-                        style={{
-                          fontWeight: 700,
-                          color: applyResult.verification.status === "passed"
-                            ? "#16845b"
-                            : applyResult.verification.status === "failed"
-                            ? "#b42318"
-                            : "#a64b00",
-                        }}
-                      >
-                        {applyResult.verification.status === "passed"
-                          ? "Passed"
-                          : applyResult.verification.status === "failed"
-                          ? "Failed"
-                          : "Unavailable"}
-                      </p>
-                      <p>{applyResult.verification.message}</p>
-                      {applyResult.verification.return_code !== null && (
-                        <p><strong>Pytest exit code:</strong> {applyResult.verification.return_code}</p>
-                      )}
-                      {applyResult.verification.timed_out && (
-                        <p className="error-message">Pytest reached the verification timeout.</p>
-                      )}
-                      {applyResult.verification.stdout && (
-                        <>
-                          <h4>Pytest output</h4>
-                          <pre>{applyResult.verification.stdout}</pre>
-                        </>
-                      )}
-                      {applyResult.verification.stderr && (
-                        <>
-                          <h4>Pytest errors / details</h4>
-                          <pre>{applyResult.verification.stderr}</pre>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <p className="error-message">
-                      The backend applied the repair but did not return verification details.
-                    </p>
-                  )}
-                </section>
-
-                {rollbackError && (
-                  <div className="error-message" role="alert">
-                    <strong>Rollback error:</strong> {rollbackError}
-                  </div>
-                )}
-                {rollbackResult && (
-                  <div className="approval-message">
-                    {rollbackResult.message} Backup retained at {rollbackResult.backup_location}.
-                  </div>
-                )}
-
-                {applyResult.verification?.status === "failed" && !rollbackResult && (
-                  <button
-                    type="button"
-                    className="generate-project-button"
-                    onClick={handleRollbackRepair}
-                    disabled={rollbackLoading || applyLoading}
-                    style={{ marginTop: "16px" }}
-                  >
-                    {rollbackLoading ? "Rolling Back..." : "Rollback Changes"}
-                  </button>
-                )}
-              </section>
+              <RepairVerificationCard
+                applyResult={applyResult}
+                rollbackResult={rollbackResult}
+                rollbackError={rollbackError}
+                rollbackLoading={rollbackLoading}
+                applyLoading={applyLoading}
+                onRollback={handleRollbackRepair}
+                onRunAgain={handleRunProject}
+                runLoading={runLoading}
+              />
             )}
           </section>
         )}
 
+        {activeView === "repositories" && (
+          <RepositoriesPage
+            projects={projects}
+            projectsLoading={projectsLoading}
+            projectsError={projectsError}
+            selectedProject={selectedProject}
+            onRefreshProjects={loadProjects}
+            onOpenProject={handleOpenProject}
+            onNavigate={selectView}
+            githubAuth={githubAuth}
+            githubRepositories={githubRepositories}
+            githubRepositoriesLoading={githubRepositoriesLoading}
+            githubRepositoriesError={githubRepositoriesError}
+            githubSelection={githubSelection}
+            githubSelectionSaving={githubSelectionSaving}
+            onRefreshGithubRepos={() => loadGithubRepositories(githubRepositoryPage)}
+            onSelectGithubRepo={saveGithubSelection}
+            onClearGithubSelection={clearGithubSelection}
+          />
+        )}
+
+        {activeView === "tasks" && (
+          <TasksPage
+            activityLog={activityLog}
+            githubAuth={githubAuth}
+            onSelectPlan={(planRecord) => {
+              setGithubIssuePlan(planRecord);
+              recordActivity(`Opened saved issue plan #${planRecord.issue_number}`);
+            }}
+            onNavigate={selectView}
+          />
+        )}
+
+        {activeView === "documentation" && (
+          <DocumentationGenerator
+            selectedProject={selectedProject}
+            onFilesChanged={refreshSelectedProjectFiles}
+            onRecordActivity={recordActivity}
+          />
+        )}
+
+        {activeView === "settings" && (
+          <SettingsPage
+            backendStatus={backendStatus}
+            githubAuth={githubAuth}
+            onDisconnectGithub={disconnectGithub}
+          />
+        )}
+
         {/* Dashboard */}
-        {!showAutoBugFix &&
-          !showProjectHealth &&
-          !showSecurityScanner &&
-          !showCodeReview &&
-          !showUnitTesting &&
-          !showCodeOptimization &&
-          !showDependencyAnalyzer && (
+        {activeView === "dashboard" && (
           <>
             <section className="cards">
               <div className="card">
@@ -3846,37 +3561,16 @@ function App() {
                   )}
 
                   {repairApplied && applyResult && (
-                    <section className="ai-result project-success">
-                      <h2>AI Repair Applied Successfully!</h2>
-
-                      <p>
-                        <strong>Status:</strong> {applyResult.status}
-                      </p>
-
-                      <p>
-                        <strong>Files modified:</strong>{" "}
-                        {applyResult.files_modified?.join(", ")}
-                      </p>
-
-                      <p>
-                        <strong>Backup location:</strong>
-                      </p>
-
-                      <pre>{applyResult.backup_location}</pre>
-
-                      <p>{applyResult.message}</p>
-
-                      <button
-                        type="button"
-                        className="run-project-button"
-                        onClick={handleRunProject}
-                        disabled={runLoading || applyLoading}
-                      >
-                        {runLoading
-                          ? "Running Again..."
-                          : "▶ Run Again & Verify Repair"}
-                      </button>
-                    </section>
+                    <RepairVerificationCard
+                      applyResult={applyResult}
+                      rollbackResult={rollbackResult}
+                      rollbackError={rollbackError}
+                      rollbackLoading={rollbackLoading}
+                      applyLoading={applyLoading}
+                      onRollback={handleRollbackRepair}
+                      onRunAgain={handleRunProject}
+                      runLoading={runLoading}
+                    />
                   )}
                 </section>
               )}
@@ -3896,8 +3590,7 @@ function App() {
             </section>
           </>
         )}
-      </main>
-    </div>
+    </MainLayout>
   );
 }
 
