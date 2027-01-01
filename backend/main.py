@@ -5,6 +5,7 @@ import re
 import uuid
 
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -183,11 +184,37 @@ GENERATED_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 # 3. CORS CONFIGURATION
 # ==========================================
 
+def _allowed_cors_origins() -> list[str]:
+    """Return allowed CORS origins without wildcards.
+
+    For local development (loopback http/https hosts only), allow both
+    ``127.0.0.1`` and ``localhost`` on the exact same scheme and port so
+    preflight requests succeed regardless of which loopback URL Vite serves.
+    Non-loopback origins are never expanded.
+    """
+    configured = os.getenv("DEV_PILOT_FRONTEND_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
+    origins = [configured]
+    parsed = urlparse(configured)
+    if (
+        parsed.scheme in {"http", "https"}
+        and parsed.hostname in {"127.0.0.1", "localhost"}
+        and not parsed.path
+        and not parsed.query
+        and not parsed.fragment
+        and not parsed.username
+        and not parsed.password
+    ):
+        alt_host = "localhost" if parsed.hostname == "127.0.0.1" else "127.0.0.1"
+        port = f":{parsed.port}" if parsed.port is not None else ""
+        counterpart = f"{parsed.scheme}://{alt_host}{port}"
+        if counterpart not in origins:
+            origins.append(counterpart)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        os.getenv("DEV_PILOT_FRONTEND_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
-    ],
+    allow_origins=_allowed_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-CSRF-Token", "Accept", "Origin"],

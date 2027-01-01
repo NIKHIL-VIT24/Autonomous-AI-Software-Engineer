@@ -26,7 +26,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [taskError, setTaskError] = useState("");
   const [completedTasks, setCompletedTasks] = useState(0);
-  const [githubAuth, setGithubAuth] = useState({ loading: true, connected: false, user: null, csrfToken: "", error: "", notice: "" });
+  const [githubAuth, setGithubAuth] = useState({ loading: true, configured: null, connected: false, user: null, csrfToken: "", error: "", notice: "" });
   const [githubDisconnecting, setGithubDisconnecting] = useState(false);
   const [githubRepositories, setGithubRepositories] = useState([]);
   const [githubRepositoriesLoading, setGithubRepositoriesLoading] = useState(false);
@@ -249,12 +249,35 @@ function App() {
       const response = await fetch(`${API_URL}/auth/github/status`, {
         credentials: "include",
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 503) {
+        setGithubAuth({
+          loading: false,
+          configured: false,
+          connected: false,
+          user: null,
+          csrfToken: "",
+          error: "",
+          notice:
+            "GitHub integration is not configured on the backend yet. Set GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, GITHUB_APP_CALLBACK_URL, and GITHUB_TOKEN_ENCRYPTION_KEY in .env (see .env.example and GITHUB_AUTH_STAGE1.md) to enable GitHub features. All local AI workflows remain available.",
+        });
+        setGithubRepositories([]);
+        setGithubRepositoriesHasNext(false);
+        setGithubSelection(null);
+        setGithubIssues([]);
+        setGithubIssuesBrowsed(false);
+        setGithubIssueDetails(null);
+        setGithubIssuePlan(null);
+        setGithubSelectionError("");
+        setGithubSelectionNotice("");
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.detail || "GitHub authentication status is unavailable.");
       }
       setGithubAuth({
         loading: false,
+        configured: true,
         connected: Boolean(data.connected),
         user: data.user || null,
         csrfToken: data.csrf_token || "",
@@ -275,7 +298,7 @@ function App() {
         setGithubSelectionNotice("");
       }
     } catch (error) {
-      setGithubAuth({ loading: false, connected: false, user: null, csrfToken: "", error: error.message || "GitHub authentication is unavailable.", notice: "" });
+      setGithubAuth({ loading: false, configured: null, connected: false, user: null, csrfToken: "", error: error.message || "GitHub authentication is unavailable.", notice: "" });
       setGithubRepositories([]);
       setGithubRepositoriesHasNext(false);
       setGithubSelection(null);
@@ -3159,12 +3182,17 @@ function App() {
                 </>
               ) : (
                 <div className="task-form">
-                  <p>Connect GitHub to authorize DevPilot AI.</p>
+                  <p>
+                    {githubAuth.configured === false
+                      ? "GitHub App credentials are not configured yet. Configure them in the backend .env to connect GitHub."
+                      : "Connect GitHub to authorize DevPilot AI."}
+                  </p>
                   <button
                     type="button"
+                    disabled={githubAuth.configured === false}
                     onClick={() => window.location.assign(`${API_URL}/auth/github/login`)}
                   >
-                    Connect GitHub
+                    {githubAuth.configured === false ? "GitHub Not Configured" : "Connect GitHub"}
                   </button>
                 </div>
               )}

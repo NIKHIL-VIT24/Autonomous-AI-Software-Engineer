@@ -100,7 +100,7 @@ export default function SettingsPage({ backendStatus, githubAuth, onDisconnectGi
           </div>
           <div className="card">
             <h3>GitHub OAuth</h3>
-            <h2>{githubAuth.connected ? "Connected" : "Disconnected"}</h2>
+            <h2>{githubAuth.connected ? "Connected" : githubAuth.configured === false ? "Not Configured" : "Disconnected"}</h2>
             <p>{githubAuth.connected ? `Account: ${githubAuth.user?.login}` : "Configure GitHub App env vars to enable live OAuth."}</p>
           </div>
         </div>
