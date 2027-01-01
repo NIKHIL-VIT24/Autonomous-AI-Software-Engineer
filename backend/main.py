@@ -47,6 +47,8 @@ from .github_workflows import (
     no_store_github_workflows,
     router as github_workflows_router,
 )
+from .orchestrator import router as orchestrator_router
+from . import sandbox
 from .project_store import (
     canonical_projects_root,
     enumerate_project_files,
@@ -92,6 +94,7 @@ app.include_router(github_analysis_router)
 app.include_router(issue_analysis_router)
 app.include_router(github_code_changes_router)
 app.include_router(github_workflows_router)
+app.include_router(orchestrator_router)
 
 
 @app.middleware("http")
@@ -193,6 +196,18 @@ def health_check():
 def ai_status():
     """Return safe, non-secret Gemini AI configuration metadata."""
     return ai_client.get_status()
+
+
+@app.get("/ready")
+def readiness_check():
+    """Readiness probe reporting storage, AI provider, and honest sandbox isolation state."""
+    projects_dir_ok = GENERATED_PROJECTS_DIR.is_dir()
+    return {
+        "status": "ready" if projects_dir_ok else "degraded",
+        "storage_ready": projects_dir_ok,
+        "ai": ai_client.get_status(),
+        "isolation": sandbox.get_isolation_status(),
+    }
 
 
 # ==========================================

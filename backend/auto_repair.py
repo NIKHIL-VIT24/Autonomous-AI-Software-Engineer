@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from google.genai import types
 from . import ai_client
 from .code_review import CodeReviewRequest, review_project
+from .sandbox import get_isolation_status
 from .project_store import (
     directory_tree_contains_link,
     ensure_safe_directory,
@@ -841,10 +842,14 @@ def run_project_tests(project_dir: Path) -> dict:
         }
 
     passed = process.returncode == 0
+    isolation = get_isolation_status()
     return {
         "status": "passed" if passed else "failed",
         "return_code": process.returncode,
         "timed_out": False,
+        "isolation_mode": "subprocess_fallback",
+        "sandboxed": False,
+        "isolation_warning": isolation["warning"],
         "stdout": (process.stdout or "")[:15000],
         "stderr": (process.stderr or "")[:15000],
         "message": (

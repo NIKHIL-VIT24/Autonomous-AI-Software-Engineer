@@ -1,0 +1,42 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - .env
+    environment:
+      DEV_PILOT_FRONTEND_ORIGIN: ${DEV_PILOT_FRONTEND_ORIGIN:-http://127.0.0.1:5173}
+      DEV_PILOT_AUTH_DB_PATH: /app/backend/auth_data/auth.sqlite3
+      DEVPILOT_SANDBOX_MODE: ${DEVPILOT_SANDBOX_MODE:-subprocess}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - devpilot_auth_data:/app/backend/auth_data
+      - devpilot_generated_projects:/app/generated_projects
+      - devpilot_repair_backups:/app/repair_backups
+      - devpilot_repair_previews:/app/repair_previews
+      - devpilot_orchestration_runs:/app/orchestration_runs
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://127.0.0.1:8000}
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  devpilot_auth_data:
+  devpilot_generated_projects:
+  devpilot_repair_backups:
+  devpilot_repair_previews:
+  devpilot_orchestration_runs:

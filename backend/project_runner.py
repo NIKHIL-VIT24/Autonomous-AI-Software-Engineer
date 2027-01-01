@@ -11,8 +11,8 @@ from .project_store import (
     normalize_project_id,
     resolve_project_directory,
     resolve_project_path,
-    safe_subprocess_env,
 )
+from .sandbox import build_execution_plan
 
 router = APIRouter()
 
@@ -49,16 +49,24 @@ def run_project(project_id: str, request: RunRequest):
             detail="This project does not contain a main.py file."
         )
 
-    safe_environment = safe_subprocess_env()
+    host_command = [
+        sys.executable,
+        "-B",
+        str(main_file),
+    ]
+    try:
+        plan = build_execution_plan(
+            project_directory,
+            host_command,
+            docker_inner_command=["python", "-B", "/workspace/main.py"],
+        )
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
     try:
         result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(main_file)
-            ],
-            cwd=str(project_directory),
+            plan["command"],
+            cwd=plan["cwd"],
             input=request.input_data,
             capture_output=True,
             text=True,
@@ -66,7 +74,7 @@ def run_project(project_id: str, request: RunRequest):
             errors="replace",
             timeout=RUN_TIMEOUT,
             shell=False,
-            env=safe_environment
+            env=plan["env"],
         )
 
         return {
@@ -80,6 +88,9 @@ def run_project(project_id: str, request: RunRequest):
             "stdout": result.stdout,
             "stderr": result.stderr,
             "timed_out": False,
+            "isolation_mode": plan["isolation_mode"],
+            "sandboxed": plan["sandboxed"],
+            "isolation_warning": plan["isolation_warning"],
             "message": (
                 "Project executed successfully."
                 if result.returncode == 0

@@ -22,6 +22,7 @@ from .project_store import (
     safe_subprocess_env,
 )
 from .findings import deduplicate_findings
+from .sandbox import get_isolation_status
 
 
 # ==========================================
@@ -762,6 +763,7 @@ async def run_unit_tests(
         if status != "failed":
             findings = []
 
+        isolation = get_isolation_status()
         return {
             "status": status,
             "project_id": project_id,
@@ -773,6 +775,9 @@ async def run_unit_tests(
             "stdout": process.stdout,
             "stderr": process.stderr,
             "timed_out": False,
+            "isolation_mode": "subprocess_fallback",
+            "sandboxed": False,
+            "isolation_warning": isolation["warning"],
             "message": message
         }
 
