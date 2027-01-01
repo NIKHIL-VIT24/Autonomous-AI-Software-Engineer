@@ -1,0 +1,786 @@
+===== APP FILE LENGTH =====
+2445
+
+===== NAVIGATION AND SIDEBAR =====
+
+  frontend\src\App.jsx:53:  const [applyResult, setApplyResult] = useState(null);
+  frontend\src\App.jsx:54:
+  frontend\src\App.jsx:55:  // AI Code Review
+  frontend\src\App.jsx:56:  const [reviewLoading, setReviewLoading] = useState(false);
+  frontend\src\App.jsx:57:  const [reviewResult, setReviewResult] = useState(null);
+  frontend\src\App.jsx:58:  const [reviewError, setReviewError] = useState("");
+  frontend\src\App.jsx:59:  const [showCodeReview, setShowCodeReview] = useState(false);
+  frontend\src\App.jsx:60:
+> frontend\src\App.jsx:61:  // AI Unit Testing
+  frontend\src\App.jsx:62:  const [showUnitTesting, setShowUnitTesting] = useState(false);
+  frontend\src\App.jsx:63:  const [testGenerating, setTestGenerating] = useState(false);
+  frontend\src\App.jsx:64:  const [testRunning, setTestRunning] = useState(false);
+  frontend\src\App.jsx:65:  const [testGenerationResult, setTestGenerationResult] = useState(null);
+  frontend\src\App.jsx:66:  const [testRunResult, setTestRunResult] = useState(null);
+  frontend\src\App.jsx:67:  const [testError, setTestError] = useState("");
+  frontend\src\App.jsx:68:
+> frontend\src\App.jsx:69:  // AI Code Optimization
+  frontend\src\App.jsx:70:  const [showCodeOptimization, setShowCodeOptimization] = useState(false);
+  frontend\src\App.jsx:71:  const [optimizationLoading, setOptimizationLoading] = useState(false);
+  frontend\src\App.jsx:72:  const [optimizationApplying, setOptimizationApplying] = useState(false);
+  frontend\src\App.jsx:73:  const [optimizationResult, setOptimizationResult] = useState(null);
+  frontend\src\App.jsx:74:  const [optimizationError, setOptimizationError] = useState("");
+  frontend\src\App.jsx:75:  const [optimizationApplyResult, setOptimizationApplyResult] = useState(null);
+  frontend\src\App.jsx:76:
+> frontend\src\App.jsx:77:    // AI Security Scanner
+  frontend\src\App.jsx:78:  const [showSecurityScanner, setShowSecurityScanner] = useState(false);
+  frontend\src\App.jsx:79:  const [securityScanLoading, setSecurityScanLoading] = useState(false);
+  frontend\src\App.jsx:80:  const [securityScanResult, setSecurityScanResult] = useState(null);
+  frontend\src\App.jsx:81:  const [securityScanError, setSecurityScanError] = useState("");
+  frontend\src\App.jsx:82:
+  frontend\src\App.jsx:83:
+> frontend\src\App.jsx:84:  // AI Dependency Analyzer
+  frontend\src\App.jsx:85:  const [showDependencyAnalyzer, setShowDependencyAnalyzer] = useState(false);
+  frontend\src\App.jsx:86:  const [dependencyLoading, setDependencyLoading] = useState(false);
+  frontend\src\App.jsx:87:  const [dependencyResult, setDependencyResult] = useState(null);
+  frontend\src\App.jsx:88:  const [dependencyError, setDependencyError] = useState("");
+  frontend\src\App.jsx:89:
+  frontend\src\App.jsx:90:
+  frontend\src\App.jsx:91:  // Load projects
+  frontend\src\App.jsx:92:  const loadProjects = async () => {
+  frontend\src\App.jsx:93:    setProjectsLoading(true);
+  frontend\src\App.jsx:94:    setProjectsError("");
+  frontend\src\App.jsx:95:
+  frontend\src\App.jsx:96:    try {
+  frontend\src\App.jsx:105:    } catch (error) {
+  frontend\src\App.jsx:106:      setProjectsError(error.message || "Failed to load projects.");
+  frontend\src\App.jsx:107:    } finally {
+  frontend\src\App.jsx:108:      setProjectsLoading(false);
+  frontend\src\App.jsx:109:    }
+  frontend\src\App.jsx:110:  };
+  frontend\src\App.jsx:111:
+  frontend\src\App.jsx:112:
+> frontend\src\App.jsx:113:  // AI Dependency Analyzer
+  frontend\src\App.jsx:114:  const analyzeDependencies = async () => {
+  frontend\src\App.jsx:115:    if (!selectedProject?.project_id) {
+  frontend\src\App.jsx:116:      setDependencyError("Please select a project first.");
+  frontend\src\App.jsx:117:      return;
+  frontend\src\App.jsx:118:    }
+  frontend\src\App.jsx:119:
+  frontend\src\App.jsx:120:    setDependencyLoading(true);
+  frontend\src\App.jsx:121:    setDependencyError("");
+  frontend\src\App.jsx:122:    setDependencyResult(null);
+  frontend\src\App.jsx:123:
+  frontend\src\App.jsx:124:    try {
+  frontend\src\App.jsx:125:      const response = await fetch(`${API_URL}/analyze-dependencies`, {
+  frontend\src\App.jsx:674:        body: JSON.stringify({
+  frontend\src\App.jsx:675:          project_id: selectedProject.project_id,
+  frontend\src\App.jsx:676:        }),
+  frontend\src\App.jsx:677:      });
+  frontend\src\App.jsx:678:
+  frontend\src\App.jsx:679:      const data = await response.json();
+  frontend\src\App.jsx:680:
+  frontend\src\App.jsx:681:      if (!response.ok) {
+> frontend\src\App.jsx:682:        throw new Error(data.detail || "AI code optimization failed.");
+  frontend\src\App.jsx:683:      }
+  frontend\src\App.jsx:684:
+  frontend\src\App.jsx:685:      setOptimizationResult(data);
+  frontend\src\App.jsx:686:    } catch (error) {
+  frontend\src\App.jsx:687:      setOptimizationError(error.message || "Could not optimize the project.");
+  frontend\src\App.jsx:688:    } finally {
+  frontend\src\App.jsx:689:      setOptimizationLoading(false);
+  frontend\src\App.jsx:690:    }
+  frontend\src\App.jsx:691:  };
+  frontend\src\App.jsx:692:
+  frontend\src\App.jsx:693:  // Apply optimization only after the user explicitly approves the preview.
+  frontend\src\App.jsx:694:  const handleApplyOptimization = async () => {
+  frontend\src\App.jsx:751:    } catch (error) {
+  frontend\src\App.jsx:752:      setOptimizationError(error.message || "Could not apply the optimization.");
+  frontend\src\App.jsx:753:    } finally {
+  frontend\src\App.jsx:754:      setOptimizationApplying(false);
+  frontend\src\App.jsx:755:    }
+  frontend\src\App.jsx:756:  };
+  frontend\src\App.jsx:757:
+  frontend\src\App.jsx:758:
+> frontend\src\App.jsx:759:  // AI Security Scanner
+  frontend\src\App.jsx:760:  const handleSecurityScan = async () => {
+  frontend\src\App.jsx:761:    if (!selectedProject) {
+  frontend\src\App.jsx:762:      setSecurityScanError("Please select a project first.");
+  frontend\src\App.jsx:763:      return;
+  frontend\src\App.jsx:764:    }
+  frontend\src\App.jsx:765:
+  frontend\src\App.jsx:766:    setSecurityScanLoading(true);
+  frontend\src\App.jsx:767:    setSecurityScanError("");
+  frontend\src\App.jsx:768:    setSecurityScanResult(null);
+  frontend\src\App.jsx:769:
+  frontend\src\App.jsx:770:    try {
+  frontend\src\App.jsx:771:      const response = await fetch(`${API_URL}/security-scan`, {
+  frontend\src\App.jsx:877:              setShowUnitTesting(false);
+  frontend\src\App.jsx:878:              setShowCodeOptimization(false);
+  frontend\src\App.jsx:879:              setShowSecurityScanner(false);
+  frontend\src\App.jsx:880:              setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:881:
+  frontend\src\App.jsx:882:            }}
+  frontend\src\App.jsx:883:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:884:          >
+> frontend\src\App.jsx:885:            Dashboard
+  frontend\src\App.jsx:886:          </p>
+  frontend\src\App.jsx:887:
+  frontend\src\App.jsx:888:          <p>Repositories</p>
+  frontend\src\App.jsx:889:          <p>Tasks</p>
+  frontend\src\App.jsx:890:
+  frontend\src\App.jsx:891:          <p
+  frontend\src\App.jsx:892:            onClick={() => {
+  frontend\src\App.jsx:893:  setShowCodeReview(true);
+  frontend\src\App.jsx:894:  setShowUnitTesting(false);
+  frontend\src\App.jsx:895:  setShowCodeOptimization(false);
+  frontend\src\App.jsx:896:  setShowSecurityScanner(false);
+  frontend\src\App.jsx:897:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:898:}}
+  frontend\src\App.jsx:899:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:900:          >
+> frontend\src\App.jsx:901:            Code Reviews
+  frontend\src\App.jsx:902:          </p>
+  frontend\src\App.jsx:903:
+  frontend\src\App.jsx:904:          <p
+  frontend\src\App.jsx:905:            className={showCodeOptimization ? "active" : ""}
+  frontend\src\App.jsx:906:            onClick={() => {
+  frontend\src\App.jsx:907:  setShowCodeOptimization(true);
+  frontend\src\App.jsx:908:  setShowCodeReview(false);
+  frontend\src\App.jsx:909:  setShowUnitTesting(false);
+  frontend\src\App.jsx:910:  setShowSecurityScanner(false);
+  frontend\src\App.jsx:911:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:912:}}
+  frontend\src\App.jsx:913:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:914:          >
+> frontend\src\App.jsx:915:            Code Optimization
+  frontend\src\App.jsx:916:          </p>
+  frontend\src\App.jsx:917:
+  frontend\src\App.jsx:918:
+  frontend\src\App.jsx:919:          <p
+  frontend\src\App.jsx:920:            className={showSecurityScanner ? "active" : ""}
+  frontend\src\App.jsx:921:           onClick={() => {
+  frontend\src\App.jsx:922:  setShowSecurityScanner(true);
+  frontend\src\App.jsx:923:  setShowCodeReview(false);
+  frontend\src\App.jsx:924:  setShowUnitTesting(false);
+  frontend\src\App.jsx:925:  setShowCodeOptimization(false);
+  frontend\src\App.jsx:926:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:927:}}
+  frontend\src\App.jsx:928:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:929:          >
+> frontend\src\App.jsx:930:            Security Scanner
+  frontend\src\App.jsx:931:          </p>
+  frontend\src\App.jsx:932:
+  frontend\src\App.jsx:933:
+  frontend\src\App.jsx:934:          <p
+  frontend\src\App.jsx:935:            className={showDependencyAnalyzer ? "active" : ""}
+  frontend\src\App.jsx:936:            onClick={() => {
+  frontend\src\App.jsx:937:              setShowDependencyAnalyzer(true);
+  frontend\src\App.jsx:938:              setShowSecurityScanner(false);
+  frontend\src\App.jsx:939:              setShowCodeReview(false);
+  frontend\src\App.jsx:940:              setShowUnitTesting(false);
+  frontend\src\App.jsx:941:              setShowCodeOptimization(false);
+  frontend\src\App.jsx:942:            }}
+  frontend\src\App.jsx:943:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:944:          >
+> frontend\src\App.jsx:945:            Dependency Analyzer
+  frontend\src\App.jsx:946:          </p>
+  frontend\src\App.jsx:947:
+  frontend\src\App.jsx:948:
+  frontend\src\App.jsx:949:
+  frontend\src\App.jsx:950:          <p
+  frontend\src\App.jsx:951:            className={showUnitTesting ? "active" : ""}
+  frontend\src\App.jsx:952:            onClick={() => {
+  frontend\src\App.jsx:953:  setShowUnitTesting(true);
+  frontend\src\App.jsx:954:  setShowCodeReview(false);
+  frontend\src\App.jsx:955:  setShowCodeOptimization(false);
+  frontend\src\App.jsx:956:  setShowSecurityScanner(false);
+  frontend\src\App.jsx:957:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:958:}}
+  frontend\src\App.jsx:959:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:960:          >
+> frontend\src\App.jsx:961:            Unit Testing
+  frontend\src\App.jsx:962:          </p>
+  frontend\src\App.jsx:963:
+  frontend\src\App.jsx:964:          <p>Settings</p>
+  frontend\src\App.jsx:965:        </nav>
+  frontend\src\App.jsx:966:      </aside>
+  frontend\src\App.jsx:967:
+  frontend\src\App.jsx:968:      <main className="main">
+  frontend\src\App.jsx:969:        <header>
+  frontend\src\App.jsx:970:          <h1>
+  frontend\src\App.jsx:971:            {showDependencyAnalyzer
+> frontend\src\App.jsx:972:              ? "AI Dependency Analyzer"
+  frontend\src\App.jsx:973:              : showSecurityScanner
+> frontend\src\App.jsx:974:              ? "AI Security Scanner"
+  frontend\src\App.jsx:975:              : showCodeReview
+  frontend\src\App.jsx:976:              ? "AI Code Review"
+  frontend\src\App.jsx:977:              : showUnitTesting
+> frontend\src\App.jsx:978:              ? "AI Unit Testing"
+  frontend\src\App.jsx:979:              : showCodeOptimization
+> frontend\src\App.jsx:980:              ? "AI Code Optimization"
+> frontend\src\App.jsx:981:              : "Dashboard"}
+  frontend\src\App.jsx:982:          </h1>
+  frontend\src\App.jsx:983:
+  frontend\src\App.jsx:984:          
+  frontend\src\App.jsx:985:<p>
+  frontend\src\App.jsx:986:  {showDependencyAnalyzer
+  frontend\src\App.jsx:987:    ? "Analyze project dependencies, check package versions, and identify known vulnerabilities."
+  frontend\src\App.jsx:988:    : showSecurityScanner
+  frontend\src\App.jsx:989:    ? "Scan your projects for potential security vulnerabilities."
+  frontend\src\App.jsx:990:    : showCodeReview
+  frontend\src\App.jsx:991:    ? "Analyze your generated projects with AI and identify code quality issues."
+  frontend\src\App.jsx:992:    : showUnitTesting
+  frontend\src\App.jsx:993:    ? "Generate and execute automated unit tests for your projects."
+  frontend\src\App.jsx:1021:                    <strong>Project ID:</strong> {selectedProject.project_id}
+  frontend\src\App.jsx:1022:                  </p>
+  frontend\src\App.jsx:1023:                  <p>
+  frontend\src\App.jsx:1024:                    <strong>Files loaded:</strong> {projectFiles.length}
+  frontend\src\App.jsx:1025:                  </p>
+  frontend\src\App.jsx:1026:                </div>
+  frontend\src\App.jsx:1027:              ) : (
+  frontend\src\App.jsx:1028:                <p className="error-message">
+> frontend\src\App.jsx:1029:                  No project selected. Return to Dashboard and select a
+  frontend\src\App.jsx:1030:                  project in Project Explorer.
+  frontend\src\App.jsx:1031:                </p>
+  frontend\src\App.jsx:1032:              )}
+  frontend\src\App.jsx:1033:
+  frontend\src\App.jsx:1034:              <button
+  frontend\src\App.jsx:1035:                type="button"
+  frontend\src\App.jsx:1036:                onClick={handleCodeReview}
+  frontend\src\App.jsx:1037:                disabled={!selectedProject || reviewLoading || filesLoading}
+  frontend\src\App.jsx:1038:              >
+  frontend\src\App.jsx:1039:                {reviewLoading
+  frontend\src\App.jsx:1040:                  ? "Analyzing Project..."
+  frontend\src\App.jsx:1041:                  : "Start AI Code Review"}
+  frontend\src\App.jsx:1175:                  This review provides recommendations only. Your original
+  frontend\src\App.jsx:1176:                  project files have not been modified.
+  frontend\src\App.jsx:1177:                </p>
+  frontend\src\App.jsx:1178:              </section>
+  frontend\src\App.jsx:1179:            )}
+  frontend\src\App.jsx:1180:          </section>
+  frontend\src\App.jsx:1181:        )}
+  frontend\src\App.jsx:1182:
+> frontend\src\App.jsx:1183:        {/* AI Code Optimization Page */}
+  frontend\src\App.jsx:1184:        {showCodeOptimization && (
+  frontend\src\App.jsx:1185:          <section className="welcome">
+> frontend\src\App.jsx:1186:            <h2>AI Code Optimization System</h2>
+  frontend\src\App.jsx:1187:
+  frontend\src\App.jsx:1188:            <p>
+  frontend\src\App.jsx:1189:              DevPilot AI analyzes your selected project and looks for meaningful
+  frontend\src\App.jsx:1190:              improvements. It shows a preview first; your source files are not
+  frontend\src\App.jsx:1191:              changed unless you approve the optimization.
+  frontend\src\App.jsx:1192:            </p>
+  frontend\src\App.jsx:1193:
+  frontend\src\App.jsx:1194:            <div className="task-form">
+  frontend\src\App.jsx:1195:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1196:
+  frontend\src\App.jsx:1197:              {selectedProject ? (
+  frontend\src\App.jsx:1198:                <div className="ai-result">
+  frontend\src\App.jsx:1203:                    <strong>Project ID:</strong> {selectedProject.project_id}
+  frontend\src\App.jsx:1204:                  </p>
+  frontend\src\App.jsx:1205:                  <p>
+  frontend\src\App.jsx:1206:                    <strong>Files loaded:</strong> {projectFiles.length}
+  frontend\src\App.jsx:1207:                  </p>
+  frontend\src\App.jsx:1208:                </div>
+  frontend\src\App.jsx:1209:              ) : (
+  frontend\src\App.jsx:1210:                <p className="error-message">
+> frontend\src\App.jsx:1211:                  No project selected. Return to Dashboard and select a project
+  frontend\src\App.jsx:1212:                  in Project Explorer first.
+  frontend\src\App.jsx:1213:                </p>
+  frontend\src\App.jsx:1214:              )}
+  frontend\src\App.jsx:1215:
+  frontend\src\App.jsx:1216:
+  frontend\src\App.jsx:1217:
+  frontend\src\App.jsx:1218:
+  frontend\src\App.jsx:1219:              <button
+  frontend\src\App.jsx:1220:                type="button"
+  frontend\src\App.jsx:1221:                onClick={handleOptimizeCode}
+  frontend\src\App.jsx:1222:                disabled={
+  frontend\src\App.jsx:1223:                  !selectedProject ||
+  frontend\src\App.jsx:1407:                  {runLoading ? "Running Project..." : "▶ Run Project to Verify"}
+  frontend\src\App.jsx:1408:                </button>
+  frontend\src\App.jsx:1409:              </section>
+  frontend\src\App.jsx:1410:            )}
+  frontend\src\App.jsx:1411:          </section>
+  frontend\src\App.jsx:1412:        )}
+  frontend\src\App.jsx:1413:
+  frontend\src\App.jsx:1414:
+> frontend\src\App.jsx:1415:        {/* AI Security Scanner Page */}
+  frontend\src\App.jsx:1416:        {showSecurityScanner && (
+  frontend\src\App.jsx:1417:          <section className="welcome">
+> frontend\src\App.jsx:1418:            <h2>AI Security Scanner</h2>
+  frontend\src\App.jsx:1419:
+  frontend\src\App.jsx:1420:            <p>
+  frontend\src\App.jsx:1421:              Scan your selected project for potential security
+  frontend\src\App.jsx:1422:              vulnerabilities, unsafe code patterns, and Python syntax errors.
+  frontend\src\App.jsx:1423:            </p>
+  frontend\src\App.jsx:1424:
+  frontend\src\App.jsx:1425:            <div className="task-form">
+  frontend\src\App.jsx:1426:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1427:
+  frontend\src\App.jsx:1428:              {selectedProject ? (
+  frontend\src\App.jsx:1429:                <div className="ai-result">
+  frontend\src\App.jsx:1430:                  <p>
+  frontend\src\App.jsx:1436:                    {selectedProject.project_id}
+  frontend\src\App.jsx:1437:                  </p>
+  frontend\src\App.jsx:1438:                  <p>
+  frontend\src\App.jsx:1439:                    <strong>Files loaded:</strong> {projectFiles.length}
+  frontend\src\App.jsx:1440:                  </p>
+  frontend\src\App.jsx:1441:                </div>
+  frontend\src\App.jsx:1442:              ) : (
+  frontend\src\App.jsx:1443:                <p className="error-message">
+> frontend\src\App.jsx:1444:                  No project selected. Return to Dashboard and select a
+  frontend\src\App.jsx:1445:                  project in Project Explorer first.
+  frontend\src\App.jsx:1446:                </p>
+  frontend\src\App.jsx:1447:              )}
+  frontend\src\App.jsx:1448:
+  frontend\src\App.jsx:1449:              <button
+  frontend\src\App.jsx:1450:                type="button"
+  frontend\src\App.jsx:1451:                onClick={handleSecurityScan}
+  frontend\src\App.jsx:1452:                disabled={
+  frontend\src\App.jsx:1453:                  !selectedProject ||
+  frontend\src\App.jsx:1454:                  securityScanLoading ||
+  frontend\src\App.jsx:1455:                  filesLoading
+  frontend\src\App.jsx:1456:                }
+  frontend\src\App.jsx:1545:                  secure.
+  frontend\src\App.jsx:1546:                </p>
+  frontend\src\App.jsx:1547:              </section>
+  frontend\src\App.jsx:1548:            )}
+  frontend\src\App.jsx:1549:          </section>
+  frontend\src\App.jsx:1550:        )}
+  frontend\src\App.jsx:1551:
+  frontend\src\App.jsx:1552:
+> frontend\src\App.jsx:1553:        {/* AI Dependency Analyzer Page */}
+  frontend\src\App.jsx:1554:        {showDependencyAnalyzer && (
+  frontend\src\App.jsx:1555:          <section className="welcome">
+> frontend\src\App.jsx:1556:            <h2>AI Dependency Analyzer</h2>
+  frontend\src\App.jsx:1557:
+  frontend\src\App.jsx:1558:            <p>
+  frontend\src\App.jsx:1559:              Analyze project dependencies, identify undeclared imports,
+  frontend\src\App.jsx:1560:              check package versions, and detect known vulnerabilities.
+  frontend\src\App.jsx:1561:            </p>
+  frontend\src\App.jsx:1562:
+  frontend\src\App.jsx:1563:            <div className="task-form">
+  frontend\src\App.jsx:1564:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1565:
+  frontend\src\App.jsx:1566:              {selectedProject ? (
+  frontend\src\App.jsx:1567:                <div className="ai-result">
+  frontend\src\App.jsx:1568:                  <p>
+  frontend\src\App.jsx:1571:                  </p>
+  frontend\src\App.jsx:1572:                  <p>
+  frontend\src\App.jsx:1573:                    <strong>Project ID:</strong>{" "}
+  frontend\src\App.jsx:1574:                    {selectedProject.project_id}
+  frontend\src\App.jsx:1575:                  </p>
+  frontend\src\App.jsx:1576:                </div>
+  frontend\src\App.jsx:1577:              ) : (
+  frontend\src\App.jsx:1578:                <p className="error-message">
+> frontend\src\App.jsx:1579:                  No project selected. Return to Dashboard and select a
+  frontend\src\App.jsx:1580:                  project in Project Explorer first.
+  frontend\src\App.jsx:1581:                </p>
+  frontend\src\App.jsx:1582:              )}
+  frontend\src\App.jsx:1583:
+  frontend\src\App.jsx:1584:              <button
+  frontend\src\App.jsx:1585:                type="button"
+  frontend\src\App.jsx:1586:                onClick={analyzeDependencies}
+  frontend\src\App.jsx:1587:                disabled={!selectedProject || dependencyLoading}
+  frontend\src\App.jsx:1588:              >
+  frontend\src\App.jsx:1589:                {dependencyLoading
+  frontend\src\App.jsx:1590:                  ? "Analyzing Dependencies..."
+  frontend\src\App.jsx:1591:                  : "Analyze Dependencies"}
+  frontend\src\App.jsx:1725:                  data. An unavailable check does not mean a package is safe.
+  frontend\src\App.jsx:1726:                </p>
+  frontend\src\App.jsx:1727:              </section>
+  frontend\src\App.jsx:1728:            )}
+  frontend\src\App.jsx:1729:          </section>
+  frontend\src\App.jsx:1730:        )}
+  frontend\src\App.jsx:1731:
+  frontend\src\App.jsx:1732:
+> frontend\src\App.jsx:1733:        {/* AI Unit Testing Page */}
+  frontend\src\App.jsx:1734:        {showUnitTesting && (
+  frontend\src\App.jsx:1735:          <section className="welcome">
+> frontend\src\App.jsx:1736:            <h2>AI Unit Testing System</h2>
+  frontend\src\App.jsx:1737:
+  frontend\src\App.jsx:1738:            <p>
+  frontend\src\App.jsx:1739:              DevPilot AI can analyze your selected project, generate pytest
+  frontend\src\App.jsx:1740:              test cases, and execute them to check whether your code works
+  frontend\src\App.jsx:1741:              correctly.
+  frontend\src\App.jsx:1742:            </p>
+  frontend\src\App.jsx:1743:
+  frontend\src\App.jsx:1744:            <div className="task-form">
+  frontend\src\App.jsx:1745:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1746:
+  frontend\src\App.jsx:1747:              {selectedProject ? (
+  frontend\src\App.jsx:1748:                <div className="ai-result">
+  frontend\src\App.jsx:1753:                    <strong>Project ID:</strong> {selectedProject.project_id}
+  frontend\src\App.jsx:1754:                  </p>
+  frontend\src\App.jsx:1755:                  <p>
+  frontend\src\App.jsx:1756:                    <strong>Files loaded:</strong> {projectFiles.length}
+  frontend\src\App.jsx:1757:                  </p>
+  frontend\src\App.jsx:1758:                </div>
+  frontend\src\App.jsx:1759:              ) : (
+  frontend\src\App.jsx:1760:                <p className="error-message">
+> frontend\src\App.jsx:1761:                  No project selected. Return to Dashboard and select a project
+  frontend\src\App.jsx:1762:                  in Project Explorer first.
+  frontend\src\App.jsx:1763:                </p>
+  frontend\src\App.jsx:1764:              )}
+  frontend\src\App.jsx:1765:
+  frontend\src\App.jsx:1766:              <button
+  frontend\src\App.jsx:1767:                type="button"
+  frontend\src\App.jsx:1768:                onClick={handleGenerateUnitTests}
+  frontend\src\App.jsx:1769:                disabled={
+  frontend\src\App.jsx:1770:                  !selectedProject ||
+  frontend\src\App.jsx:1771:                  testGenerating ||
+  frontend\src\App.jsx:1772:                  testRunning ||
+  frontend\src\App.jsx:1773:                  filesLoading
+  frontend\src\App.jsx:1795:              <p className="run-security-note">
+  frontend\src\App.jsx:1796:                Generated Python tests execute on your local machine with your
+  frontend\src\App.jsx:1797:                Windows account permissions. Only test projects you trust.
+  frontend\src\App.jsx:1798:              </p>
+  frontend\src\App.jsx:1799:            </div>
+  frontend\src\App.jsx:1800:
+  frontend\src\App.jsx:1801:            {testError && (
+  frontend\src\App.jsx:1802:              <div className="error-message">
+> frontend\src\App.jsx:1803:                <strong>Unit testing error:</strong> {testError}
+  frontend\src\App.jsx:1804:              </div>
+  frontend\src\App.jsx:1805:            )}
+  frontend\src\App.jsx:1806:
+  frontend\src\App.jsx:1807:            {testGenerationResult && (
+  frontend\src\App.jsx:1808:              <section className="ai-result">
+  frontend\src\App.jsx:1809:                <h2>Unit Tests Generated Successfully!</h2>
+  frontend\src\App.jsx:1810:
+  frontend\src\App.jsx:1811:                <p>
+  frontend\src\App.jsx:1812:                  <strong>Project:</strong>{" "}
+  frontend\src\App.jsx:1813:                  {testGenerationResult.project_name || selectedProject?.project_name}
+  frontend\src\App.jsx:1814:                </p>
+  frontend\src\App.jsx:1815:
+  frontend\src\App.jsx:1896:                    <pre>{testRunResult.stderr}</pre>
+  frontend\src\App.jsx:1897:                  </>
+  frontend\src\App.jsx:1898:                )}
+  frontend\src\App.jsx:1899:              </section>
+  frontend\src\App.jsx:1900:            )}
+  frontend\src\App.jsx:1901:          </section>
+  frontend\src\App.jsx:1902:        )}
+  frontend\src\App.jsx:1903:
+> frontend\src\App.jsx:1904:        {/* Dashboard */}
+  frontend\src\App.jsx:1905:        {!showSecurityScanner &&
+  frontend\src\App.jsx:1906:          !showCodeReview &&
+  frontend\src\App.jsx:1907:          !showUnitTesting &&
+  frontend\src\App.jsx:1908:          !showCodeOptimization &&
+  frontend\src\App.jsx:1909:          !showDependencyAnalyzer && (
+  frontend\src\App.jsx:1910:          <>
+  frontend\src\App.jsx:1911:            <section className="cards">
+  frontend\src\App.jsx:1912:              <div className="card">
+  frontend\src\App.jsx:1913:                <h3>Repositories</h3>
+  frontend\src\App.jsx:1914:                <h2>{projects.length}</h2>
+  frontend\src\App.jsx:1915:                <p>Generated projects</p>
+  frontend\src\App.jsx:1916:              </div>
+
+
+
+
+===== NAVIGATION HANDLERS =====
+
+  frontend\src\App.jsx:54:
+  frontend\src\App.jsx:55:  // AI Code Review
+  frontend\src\App.jsx:56:  const [reviewLoading, setReviewLoading] = useState(false);
+  frontend\src\App.jsx:57:  const [reviewResult, setReviewResult] = useState(null);
+  frontend\src\App.jsx:58:  const [reviewError, setReviewError] = useState("");
+> frontend\src\App.jsx:59:  const [showCodeReview, setShowCodeReview] = useState(false);
+  frontend\src\App.jsx:60:
+  frontend\src\App.jsx:61:  // AI Unit Testing
+> frontend\src\App.jsx:62:  const [showUnitTesting, setShowUnitTesting] = useState(false);
+  frontend\src\App.jsx:63:  const [testGenerating, setTestGenerating] = useState(false);
+  frontend\src\App.jsx:64:  const [testRunning, setTestRunning] = useState(false);
+  frontend\src\App.jsx:65:  const [testGenerationResult, setTestGenerationResult] = useState(null);
+  frontend\src\App.jsx:66:  const [testRunResult, setTestRunResult] = useState(null);
+  frontend\src\App.jsx:67:  const [testError, setTestError] = useState("");
+  frontend\src\App.jsx:68:
+  frontend\src\App.jsx:69:  // AI Code Optimization
+> frontend\src\App.jsx:70:  const [showCodeOptimization, setShowCodeOptimization] = useState(false);
+  frontend\src\App.jsx:71:  const [optimizationLoading, setOptimizationLoading] = useState(false);
+  frontend\src\App.jsx:72:  const [optimizationApplying, setOptimizationApplying] = useState(false);
+  frontend\src\App.jsx:73:  const [optimizationResult, setOptimizationResult] = useState(null);
+  frontend\src\App.jsx:74:  const [optimizationError, setOptimizationError] = useState("");
+  frontend\src\App.jsx:75:  const [optimizationApplyResult, setOptimizationApplyResult] = useState(null);
+  frontend\src\App.jsx:76:
+  frontend\src\App.jsx:77:    // AI Security Scanner
+> frontend\src\App.jsx:78:  const [showSecurityScanner, setShowSecurityScanner] = useState(false);
+  frontend\src\App.jsx:79:  const [securityScanLoading, setSecurityScanLoading] = useState(false);
+  frontend\src\App.jsx:80:  const [securityScanResult, setSecurityScanResult] = useState(null);
+  frontend\src\App.jsx:81:  const [securityScanError, setSecurityScanError] = useState("");
+  frontend\src\App.jsx:82:
+  frontend\src\App.jsx:83:
+  frontend\src\App.jsx:84:  // AI Dependency Analyzer
+> frontend\src\App.jsx:85:  const [showDependencyAnalyzer, setShowDependencyAnalyzer] = useState(false);
+  frontend\src\App.jsx:86:  const [dependencyLoading, setDependencyLoading] = useState(false);
+  frontend\src\App.jsx:87:  const [dependencyResult, setDependencyResult] = useState(null);
+  frontend\src\App.jsx:88:  const [dependencyError, setDependencyError] = useState("");
+  frontend\src\App.jsx:89:
+  frontend\src\App.jsx:90:
+  frontend\src\App.jsx:91:  // Load projects
+  frontend\src\App.jsx:92:  const loadProjects = async () => {
+  frontend\src\App.jsx:93:    setProjectsLoading(true);
+  frontend\src\App.jsx:871:              !showDependencyAnalyzer
+  frontend\src\App.jsx:872:                ? "active"
+  frontend\src\App.jsx:873:                : ""
+  frontend\src\App.jsx:874:            }
+  frontend\src\App.jsx:875:            onClick={() => {
+> frontend\src\App.jsx:876:              setShowCodeReview(false);
+> frontend\src\App.jsx:877:              setShowUnitTesting(false);
+> frontend\src\App.jsx:878:              setShowCodeOptimization(false);
+> frontend\src\App.jsx:879:              setShowSecurityScanner(false);
+> frontend\src\App.jsx:880:              setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:881:
+  frontend\src\App.jsx:882:            }}
+  frontend\src\App.jsx:883:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:884:          >
+  frontend\src\App.jsx:885:            Dashboard
+  frontend\src\App.jsx:886:          </p>
+  frontend\src\App.jsx:887:
+  frontend\src\App.jsx:888:          <p>Repositories</p>
+  frontend\src\App.jsx:889:          <p>Tasks</p>
+  frontend\src\App.jsx:890:
+  frontend\src\App.jsx:891:          <p
+  frontend\src\App.jsx:892:            onClick={() => {
+> frontend\src\App.jsx:893:  setShowCodeReview(true);
+> frontend\src\App.jsx:894:  setShowUnitTesting(false);
+> frontend\src\App.jsx:895:  setShowCodeOptimization(false);
+> frontend\src\App.jsx:896:  setShowSecurityScanner(false);
+> frontend\src\App.jsx:897:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:898:}}
+  frontend\src\App.jsx:899:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:900:          >
+  frontend\src\App.jsx:901:            Code Reviews
+  frontend\src\App.jsx:902:          </p>
+  frontend\src\App.jsx:903:
+  frontend\src\App.jsx:904:          <p
+  frontend\src\App.jsx:905:            className={showCodeOptimization ? "active" : ""}
+  frontend\src\App.jsx:906:            onClick={() => {
+> frontend\src\App.jsx:907:  setShowCodeOptimization(true);
+> frontend\src\App.jsx:908:  setShowCodeReview(false);
+> frontend\src\App.jsx:909:  setShowUnitTesting(false);
+> frontend\src\App.jsx:910:  setShowSecurityScanner(false);
+> frontend\src\App.jsx:911:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:912:}}
+  frontend\src\App.jsx:913:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:914:          >
+  frontend\src\App.jsx:915:            Code Optimization
+  frontend\src\App.jsx:916:          </p>
+  frontend\src\App.jsx:917:
+  frontend\src\App.jsx:918:
+  frontend\src\App.jsx:919:          <p
+  frontend\src\App.jsx:920:            className={showSecurityScanner ? "active" : ""}
+  frontend\src\App.jsx:921:           onClick={() => {
+> frontend\src\App.jsx:922:  setShowSecurityScanner(true);
+> frontend\src\App.jsx:923:  setShowCodeReview(false);
+> frontend\src\App.jsx:924:  setShowUnitTesting(false);
+> frontend\src\App.jsx:925:  setShowCodeOptimization(false);
+> frontend\src\App.jsx:926:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:927:}}
+  frontend\src\App.jsx:928:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:929:          >
+  frontend\src\App.jsx:930:            Security Scanner
+  frontend\src\App.jsx:931:          </p>
+  frontend\src\App.jsx:932:
+  frontend\src\App.jsx:933:
+  frontend\src\App.jsx:934:          <p
+  frontend\src\App.jsx:935:            className={showDependencyAnalyzer ? "active" : ""}
+  frontend\src\App.jsx:936:            onClick={() => {
+> frontend\src\App.jsx:937:              setShowDependencyAnalyzer(true);
+> frontend\src\App.jsx:938:              setShowSecurityScanner(false);
+> frontend\src\App.jsx:939:              setShowCodeReview(false);
+> frontend\src\App.jsx:940:              setShowUnitTesting(false);
+> frontend\src\App.jsx:941:              setShowCodeOptimization(false);
+  frontend\src\App.jsx:942:            }}
+  frontend\src\App.jsx:943:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:944:          >
+  frontend\src\App.jsx:945:            Dependency Analyzer
+  frontend\src\App.jsx:946:          </p>
+  frontend\src\App.jsx:947:
+  frontend\src\App.jsx:948:
+  frontend\src\App.jsx:949:
+  frontend\src\App.jsx:950:          <p
+  frontend\src\App.jsx:951:            className={showUnitTesting ? "active" : ""}
+  frontend\src\App.jsx:952:            onClick={() => {
+> frontend\src\App.jsx:953:  setShowUnitTesting(true);
+> frontend\src\App.jsx:954:  setShowCodeReview(false);
+> frontend\src\App.jsx:955:  setShowCodeOptimization(false);
+> frontend\src\App.jsx:956:  setShowSecurityScanner(false);
+> frontend\src\App.jsx:957:  setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:958:}}
+  frontend\src\App.jsx:959:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:960:          >
+  frontend\src\App.jsx:961:            Unit Testing
+  frontend\src\App.jsx:962:          </p>
+  frontend\src\App.jsx:963:
+  frontend\src\App.jsx:964:          <p>Settings</p>
+  frontend\src\App.jsx:965:        </nav>
+
+
+
+
+===== PAGE RENDER CONDITIONS =====
+
+  frontend\src\App.jsx:862:        <p className="subtitle">AI Software Engineer</p>
+  frontend\src\App.jsx:863:
+  frontend\src\App.jsx:864:        <nav>
+  frontend\src\App.jsx:865:          <p
+  frontend\src\App.jsx:866:            className={
+> frontend\src\App.jsx:867:              !showCodeReview &&
+> frontend\src\App.jsx:868:              !showUnitTesting &&
+> frontend\src\App.jsx:869:              !showCodeOptimization &&
+> frontend\src\App.jsx:870:              !showSecurityScanner &&
+  frontend\src\App.jsx:871:              !showDependencyAnalyzer
+  frontend\src\App.jsx:872:                ? "active"
+  frontend\src\App.jsx:873:                : ""
+  frontend\src\App.jsx:874:            }
+  frontend\src\App.jsx:875:            onClick={() => {
+  frontend\src\App.jsx:876:              setShowCodeReview(false);
+  frontend\src\App.jsx:877:              setShowUnitTesting(false);
+  frontend\src\App.jsx:878:              setShowCodeOptimization(false);
+  frontend\src\App.jsx:879:              setShowSecurityScanner(false);
+  frontend\src\App.jsx:880:              setShowDependencyAnalyzer(false);
+  frontend\src\App.jsx:881:
+  frontend\src\App.jsx:882:            }}
+  frontend\src\App.jsx:883:            style={{ cursor: "pointer" }}
+  frontend\src\App.jsx:884:          >
+  frontend\src\App.jsx:885:            Dashboard
+  frontend\src\App.jsx:997:</p>
+  frontend\src\App.jsx:998:
+  frontend\src\App.jsx:999:        </header>
+  frontend\src\App.jsx:1000:
+  frontend\src\App.jsx:1001:        {/* AI Code Review Page */}
+> frontend\src\App.jsx:1002:        {showCodeReview && (
+  frontend\src\App.jsx:1003:          <section className="welcome">
+  frontend\src\App.jsx:1004:            <h2>AI Code Review System</h2>
+  frontend\src\App.jsx:1005:
+  frontend\src\App.jsx:1006:            <p>
+  frontend\src\App.jsx:1007:              Select a project in Project Explorer first, then start an AI
+  frontend\src\App.jsx:1008:              review. DevPilot AI will analyze your source files and provide
+  frontend\src\App.jsx:1009:              recommendations.
+  frontend\src\App.jsx:1010:            </p>
+  frontend\src\App.jsx:1011:
+  frontend\src\App.jsx:1012:            <div className="task-form">
+  frontend\src\App.jsx:1013:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1014:
+  frontend\src\App.jsx:1015:              {selectedProject ? (
+  frontend\src\App.jsx:1016:                <div className="ai-result">
+  frontend\src\App.jsx:1017:                  <p>
+  frontend\src\App.jsx:1179:            )}
+  frontend\src\App.jsx:1180:          </section>
+  frontend\src\App.jsx:1181:        )}
+  frontend\src\App.jsx:1182:
+  frontend\src\App.jsx:1183:        {/* AI Code Optimization Page */}
+> frontend\src\App.jsx:1184:        {showCodeOptimization && (
+  frontend\src\App.jsx:1185:          <section className="welcome">
+  frontend\src\App.jsx:1186:            <h2>AI Code Optimization System</h2>
+  frontend\src\App.jsx:1187:
+  frontend\src\App.jsx:1188:            <p>
+  frontend\src\App.jsx:1189:              DevPilot AI analyzes your selected project and looks for meaningful
+  frontend\src\App.jsx:1190:              improvements. It shows a preview first; your source files are not
+  frontend\src\App.jsx:1191:              changed unless you approve the optimization.
+  frontend\src\App.jsx:1192:            </p>
+  frontend\src\App.jsx:1193:
+  frontend\src\App.jsx:1194:            <div className="task-form">
+  frontend\src\App.jsx:1195:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1196:
+  frontend\src\App.jsx:1197:              {selectedProject ? (
+  frontend\src\App.jsx:1198:                <div className="ai-result">
+  frontend\src\App.jsx:1199:                  <p>
+  frontend\src\App.jsx:1411:          </section>
+  frontend\src\App.jsx:1412:        )}
+  frontend\src\App.jsx:1413:
+  frontend\src\App.jsx:1414:
+  frontend\src\App.jsx:1415:        {/* AI Security Scanner Page */}
+> frontend\src\App.jsx:1416:        {showSecurityScanner && (
+  frontend\src\App.jsx:1417:          <section className="welcome">
+  frontend\src\App.jsx:1418:            <h2>AI Security Scanner</h2>
+  frontend\src\App.jsx:1419:
+  frontend\src\App.jsx:1420:            <p>
+  frontend\src\App.jsx:1421:              Scan your selected project for potential security
+  frontend\src\App.jsx:1422:              vulnerabilities, unsafe code patterns, and Python syntax errors.
+  frontend\src\App.jsx:1423:            </p>
+  frontend\src\App.jsx:1424:
+  frontend\src\App.jsx:1425:            <div className="task-form">
+  frontend\src\App.jsx:1426:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1427:
+  frontend\src\App.jsx:1428:              {selectedProject ? (
+  frontend\src\App.jsx:1429:                <div className="ai-result">
+  frontend\src\App.jsx:1430:                  <p>
+  frontend\src\App.jsx:1431:                    <strong>Project:</strong>{" "}
+  frontend\src\App.jsx:1549:          </section>
+  frontend\src\App.jsx:1550:        )}
+  frontend\src\App.jsx:1551:
+  frontend\src\App.jsx:1552:
+  frontend\src\App.jsx:1553:        {/* AI Dependency Analyzer Page */}
+> frontend\src\App.jsx:1554:        {showDependencyAnalyzer && (
+  frontend\src\App.jsx:1555:          <section className="welcome">
+  frontend\src\App.jsx:1556:            <h2>AI Dependency Analyzer</h2>
+  frontend\src\App.jsx:1557:
+  frontend\src\App.jsx:1558:            <p>
+  frontend\src\App.jsx:1559:              Analyze project dependencies, identify undeclared imports,
+  frontend\src\App.jsx:1560:              check package versions, and detect known vulnerabilities.
+  frontend\src\App.jsx:1561:            </p>
+  frontend\src\App.jsx:1562:
+  frontend\src\App.jsx:1563:            <div className="task-form">
+  frontend\src\App.jsx:1564:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1565:
+  frontend\src\App.jsx:1566:              {selectedProject ? (
+  frontend\src\App.jsx:1567:                <div className="ai-result">
+  frontend\src\App.jsx:1568:                  <p>
+  frontend\src\App.jsx:1569:                    <strong>Project:</strong>{" "}
+  frontend\src\App.jsx:1729:          </section>
+  frontend\src\App.jsx:1730:        )}
+  frontend\src\App.jsx:1731:
+  frontend\src\App.jsx:1732:
+  frontend\src\App.jsx:1733:        {/* AI Unit Testing Page */}
+> frontend\src\App.jsx:1734:        {showUnitTesting && (
+  frontend\src\App.jsx:1735:          <section className="welcome">
+  frontend\src\App.jsx:1736:            <h2>AI Unit Testing System</h2>
+  frontend\src\App.jsx:1737:
+  frontend\src\App.jsx:1738:            <p>
+  frontend\src\App.jsx:1739:              DevPilot AI can analyze your selected project, generate pytest
+  frontend\src\App.jsx:1740:              test cases, and execute them to check whether your code works
+  frontend\src\App.jsx:1741:              correctly.
+  frontend\src\App.jsx:1742:            </p>
+  frontend\src\App.jsx:1743:
+  frontend\src\App.jsx:1744:            <div className="task-form">
+  frontend\src\App.jsx:1745:              <h3>Selected Project</h3>
+  frontend\src\App.jsx:1746:
+  frontend\src\App.jsx:1747:              {selectedProject ? (
+  frontend\src\App.jsx:1748:                <div className="ai-result">
+  frontend\src\App.jsx:1749:                  <p>
+  frontend\src\App.jsx:1900:            )}
+  frontend\src\App.jsx:1901:          </section>
+  frontend\src\App.jsx:1902:        )}
+  frontend\src\App.jsx:1903:
+  frontend\src\App.jsx:1904:        {/* Dashboard */}
+> frontend\src\App.jsx:1905:        {!showSecurityScanner &&
+> frontend\src\App.jsx:1906:          !showCodeReview &&
+> frontend\src\App.jsx:1907:          !showUnitTesting &&
+> frontend\src\App.jsx:1908:          !showCodeOptimization &&
+> frontend\src\App.jsx:1909:          !showDependencyAnalyzer && (
+  frontend\src\App.jsx:1910:          <>
+  frontend\src\App.jsx:1911:            <section className="cards">
+  frontend\src\App.jsx:1912:              <div className="card">
+  frontend\src\App.jsx:1913:                <h3>Repositories</h3>
+  frontend\src\App.jsx:1914:                <h2>{projects.length}</h2>
+  frontend\src\App.jsx:1915:                <p>Generated projects</p>
+  frontend\src\App.jsx:1916:              </div>
+  frontend\src\App.jsx:1917:
+  frontend\src\App.jsx:1918:              <div className="card">
+  frontend\src\App.jsx:1919:                <h3>Completed Tasks</h3>
+  frontend\src\App.jsx:1920:                <h2>{completedTasks}</h2>
+  frontend\src\App.jsx:1921:                <p>AI tasks completed this session</p>
+  frontend\src\App.jsx:1922:              </div>
+  frontend\src\App.jsx:1923:
+  frontend\src\App.jsx:1924:              <div className="card">
+
+
+
+
+===== CSS FILES =====
+
+Name      Length
+----      ------
+App.css    11685
+index.css    630
+
+
+

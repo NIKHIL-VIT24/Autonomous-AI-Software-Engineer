@@ -1,0 +1,296 @@
+"""Encrypted, server-side persistence for GitHub OAuth state and sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from cryptography.fernet import Fernet, InvalidToken
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DATABASE_PATH = BASE_DIR / "backend" / "auth_data" / "auth.sqlite3"
+
+
+class AuthStoreError(RuntimeError):
+    """Raised when authentication data cannot be safely read or written."""
+
+
+class AuthStore:
+    """SQLite store that hashes identifiers and encrypts all OAuth tokens."""
+
+    def __init__(self, database_path: str | Path | None, encryption_key: str | bytes):
+        if not encryption_key:
+            raise AuthStoreError("The authentication encryption key is not configured.")
+        try:
+            key_bytes = (
+                encryption_key.encode("ascii")
+                if isinstance(encryption_key, str)
+                else encryption_key
+            )
+            self._fernet = Fernet(key_bytes)
+        except (ValueError, TypeError, UnicodeEncodeError) as error:
+            raise AuthStoreError("The authentication encryption key is invalid.") from error
+
+        configured_path = database_path or os.getenv(
+            "DEV_PILOT_AUTH_DB_PATH", str(DEFAULT_DATABASE_PATH)
+        )
+        self.database_path = Path(configured_path).expanduser()
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.database_path.is_symlink() or self.database_path.parent.is_symlink():
+            raise AuthStoreError("Authentication storage cannot use symbolic links.")
+        try:
+            os.chmod(self.database_path.parent, 0o700)
+        except OSError:
+            # Windows ACLs, rather than POSIX mode bits, control access there.
+            pass
+        self._initialize()
+
+    @staticmethod
+    def hash_identifier(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._connection() as connection:
+            connection.executescript(
+                """
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE IF NOT EXISTS oauth_states (
+                    state_hash TEXT PRIMARY KEY,
+                    verifier_encrypted BLOB NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    session_hash TEXT PRIMARY KEY,
+                    csrf_hash TEXT NOT NULL,
+                    github_user_id TEXT NOT NULL,
+                    github_login TEXT NOT NULL,
+                    access_token_encrypted BLOB NOT NULL,
+                    refresh_token_encrypted BLOB,
+                    access_expires_at INTEGER,
+                    refresh_expires_at INTEGER,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    refresh_lock_until INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx
+                    ON auth_sessions(github_user_id);
+                CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx
+                    ON auth_sessions(expires_at);
+                CREATE INDEX IF NOT EXISTS oauth_states_expiry_idx
+                    ON oauth_states(expires_at);
+                """
+            )
+        try:
+            if self.database_path.exists():
+                os.chmod(self.database_path, 0o600)
+        except OSError:
+            pass
+
+    def _encrypt(self, value: str | None) -> bytes | None:
+        return self._fernet.encrypt(value.encode("utf-8")) if value else None
+
+    def _decrypt(self, value: bytes | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return self._fernet.decrypt(value).decode("utf-8")
+        except (InvalidToken, UnicodeDecodeError) as error:
+            raise AuthStoreError("Stored authentication data could not be decrypted.") from error
+
+    def create_oauth_state(
+        self, state: str, verifier: str, *, now: int | None = None, ttl: int = 600
+    ) -> None:
+        created_at = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute(
+                "INSERT INTO oauth_states(state_hash, verifier_encrypted, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?)",
+                (
+                    self.hash_identifier(state),
+                    self._encrypt(verifier),
+                    created_at,
+                    created_at + ttl,
+                ),
+            )
+
+    def consume_oauth_state(self, state: str, *, now: int | None = None) -> str | None:
+        current_time = int(time.time() if now is None else now)
+        state_hash = self.hash_identifier(state)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT verifier_encrypted, expires_at FROM oauth_states WHERE state_hash = ?",
+                (state_hash,),
+            ).fetchone()
+            connection.execute("DELETE FROM oauth_states WHERE state_hash = ?", (state_hash,))
+            connection.commit()
+        if row is None or row["expires_at"] <= current_time:
+            return None
+        return self._decrypt(row["verifier_encrypted"])
+
+    def create_session(
+        self,
+        *,
+        session_id: str,
+        csrf_token: str,
+        github_user_id: str,
+        github_login: str,
+        access_token: str,
+        refresh_token: str | None,
+        access_expires_at: int | None,
+        refresh_expires_at: int | None,
+        expires_at: int,
+        now: int | None = None,
+    ) -> None:
+        created_at = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute(
+                """INSERT INTO auth_sessions(
+                    session_hash, csrf_hash, github_user_id, github_login,
+                    access_token_encrypted, refresh_token_encrypted,
+                    access_expires_at, refresh_expires_at, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    self.hash_identifier(session_id),
+                    self.hash_identifier(csrf_token),
+                    str(github_user_id),
+                    github_login,
+                    self._encrypt(access_token),
+                    self._encrypt(refresh_token),
+                    access_expires_at,
+                    refresh_expires_at,
+                    created_at,
+                    expires_at,
+                ),
+            )
+
+    def get_session(
+        self, session_id: str, *, now: int | None = None
+    ) -> dict[str, Any] | None:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM auth_sessions WHERE session_hash = ?",
+                (self.hash_identifier(session_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["expires_at"] <= current_time:
+            self.delete_session(session_id)
+            return None
+        return {
+            "session_hash": row["session_hash"],
+            "csrf_hash": row["csrf_hash"],
+            "github_user_id": row["github_user_id"],
+            "github_login": row["github_login"],
+            "access_token": self._decrypt(row["access_token_encrypted"]),
+            "refresh_token": self._decrypt(row["refresh_token_encrypted"]),
+            "access_expires_at": row["access_expires_at"],
+            "refresh_expires_at": row["refresh_expires_at"],
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+            "refresh_lock_until": row["refresh_lock_until"],
+        }
+
+    def update_tokens(
+        self,
+        session_hash: str,
+        *,
+        access_token: str,
+        refresh_token: str | None,
+        access_expires_at: int | None,
+        refresh_expires_at: int | None,
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """UPDATE auth_sessions
+                   SET access_token_encrypted = ?, refresh_token_encrypted = ?,
+                       access_expires_at = ?, refresh_expires_at = ?, refresh_lock_until = 0
+                   WHERE session_hash = ?""",
+                (
+                    self._encrypt(access_token),
+                    self._encrypt(refresh_token),
+                    access_expires_at,
+                    refresh_expires_at,
+                    session_hash,
+                ),
+            )
+
+    def rotate_csrf(self, session_hash: str, csrf_token: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE auth_sessions SET csrf_hash = ? WHERE session_hash = ?",
+                (self.hash_identifier(csrf_token), session_hash),
+            )
+
+    def acquire_refresh_lock(
+        self, session_hash: str, *, now: int | None = None, lease_seconds: int = 30
+    ) -> bool:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """UPDATE auth_sessions SET refresh_lock_until = ?
+                   WHERE session_hash = ? AND refresh_lock_until <= ?""",
+                (current_time + lease_seconds, session_hash, current_time),
+            )
+            return cursor.rowcount == 1
+
+    def release_refresh_lock(self, session_hash: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE auth_sessions SET refresh_lock_until = 0 WHERE session_hash = ?",
+                (session_hash,),
+            )
+
+    def count_sessions_for_user(self, github_user_id: str, *, now: int | None = None) -> int:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (current_time,))
+            row = connection.execute(
+                "SELECT COUNT(*) AS total FROM auth_sessions WHERE github_user_id = ?",
+                (str(github_user_id),),
+            ).fetchone()
+        return int(row["total"])
+
+    def delete_session(self, session_id: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM auth_sessions WHERE session_hash = ?",
+                (self.hash_identifier(session_id),),
+            )
+
+    def cleanup_expired(self, *, now: int | None = None) -> tuple[int, int]:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            states = connection.execute(
+                "DELETE FROM oauth_states WHERE expires_at <= ?", (current_time,)
+            ).rowcount
+            sessions = connection.execute(
+                "DELETE FROM auth_sessions WHERE expires_at <= ?", (current_time,)
+            ).rowcount
+        return int(states), int(sessions)

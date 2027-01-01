@@ -1,0 +1,571 @@
+"""Encrypted, server-side persistence for GitHub OAuth state and sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import csv
+import io
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from cryptography.fernet import Fernet, InvalidToken
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DATABASE_PATH = BASE_DIR / "backend" / "auth_data" / "auth.sqlite3"
+
+
+class AuthStoreError(RuntimeError):
+    """Raised when authentication data cannot be safely read or written."""
+
+
+class AuthStore:
+    """SQLite store that hashes identifiers and encrypts all OAuth tokens."""
+
+    def __init__(self, database_path: str | Path | None, encryption_key: str | bytes):
+        if not encryption_key:
+            raise AuthStoreError("The authentication encryption key is not configured.")
+        try:
+            key_bytes = (
+                encryption_key.encode("ascii")
+                if isinstance(encryption_key, str)
+                else encryption_key
+            )
+            self._fernet = Fernet(key_bytes)
+        except (ValueError, TypeError, UnicodeEncodeError) as error:
+            raise AuthStoreError("The authentication encryption key is invalid.") from error
+
+        configured_path = database_path or os.getenv(
+            "DEV_PILOT_AUTH_DB_PATH", str(DEFAULT_DATABASE_PATH)
+        )
+        self.database_path = Path(configured_path).expanduser()
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.database_path.is_symlink() or self.database_path.parent.is_symlink():
+            raise AuthStoreError("Authentication storage cannot use symbolic links.")
+        self._secure_path(self.database_path.parent, directory=True)
+        self._initialize()
+
+    @staticmethod
+    def _secure_path(path: Path, *, directory: bool) -> None:
+        if os.name == "nt":
+            icacls = shutil.which("icacls")
+            whoami = shutil.which("whoami")
+            powershell = shutil.which("powershell") or shutil.which("pwsh")
+            if not icacls or not whoami or not powershell:
+                raise AuthStoreError("Windows ACLs could not be verified for authentication storage.")
+            permissions = "(OI)(CI)F" if directory else "F"
+            system_permissions = "(OI)(CI)F" if directory else "F"
+            try:
+                identity = subprocess.run(
+                    [whoami, "/user", "/fo", "csv", "/nh"],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                if identity.returncode != 0:
+                    raise AuthStoreError("The active Windows account could not be verified.")
+                identity_row = next(csv.reader(io.StringIO(identity.stdout)), [])
+                user_sid = identity_row[-1] if identity_row else ""
+                if not user_sid.startswith("S-"):
+                    raise AuthStoreError("The active Windows account could not be verified.")
+                result = subprocess.run(
+                    [icacls, str(path), "/inheritance:r", "/grant:r",
+                     f"*{user_sid}:{permissions}", f"*S-1-5-18:{system_permissions}",
+                     "*S-1-5-32-544:(OI)(CI)F" if directory else "*S-1-5-32-544:F"],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                if result.returncode != 0:
+                    raise AuthStoreError("Windows ACLs could not be verified for authentication storage.")
+                escaped_path = str(path).replace("'", "''")
+                verify_script = (
+                    "$acl=Get-Acl -LiteralPath '" + escaped_path + "'; "
+                    "$owner=$acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; "
+                    "$rules=@($acl.GetAccessRules($true,$true,"
+                    "[System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "
+                    "[PSCustomObject]@{Sid=$_.IdentityReference.Value; "
+                    "Type=$_.AccessControlType.ToString(); Rights=[int]$_.FileSystemRights; "
+                    "Inherited=$_.IsInherited; Inheritance=$_.InheritanceFlags.ToString(); "
+                    "Propagation=$_.PropagationFlags.ToString()} }); "
+                    "ConvertTo-Json -InputObject @{Owner=$owner; Rules=$rules} -Compress -Depth 4"
+                )
+                verification = subprocess.run(
+                    [powershell, "-NoProfile", "-NonInteractive", "-Command", verify_script],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                if verification.returncode != 0:
+                    raise AuthStoreError("Windows ACLs could not be verified for authentication storage.")
+                try:
+                    acl_data = json.loads(verification.stdout)
+                    rules = acl_data["Rules"]
+                    if isinstance(rules, dict):
+                        rules = [rules]
+                    expected_sids = {user_sid, "S-1-5-18", "S-1-5-32-544"}
+                    expected_inheritance = "ContainerInherit, ObjectInherit" if directory else "None"
+                    expected_rights = 2032127  # FileSystemRights.FullControl
+                    valid_rules = (
+                        isinstance(rules, list)
+                        and len(rules) == len(expected_sids)
+                        and acl_data["Owner"] in expected_sids
+                        and {rule["Sid"] for rule in rules} == expected_sids
+                        and all(
+                            rule["Type"] == "Allow"
+                            and rule["Rights"] == expected_rights
+                            and rule["Inherited"] is False
+                            and rule["Inheritance"] == expected_inheritance
+                            and rule["Propagation"] == "None"
+                            for rule in rules
+                        )
+                    )
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                    valid_rules = False
+                if not valid_rules:
+                    raise AuthStoreError("Unexpected Windows ACL permissions remain on authentication storage.")
+            except (OSError, subprocess.SubprocessError) as error:
+                raise AuthStoreError("Windows ACLs could not be applied to authentication storage.") from error
+            return
+        try:
+            os.chmod(path, 0o700 if directory else 0o600)
+            mode = path.stat().st_mode & 0o777
+            expected = 0o700 if directory else 0o600
+            if mode != expected:
+                raise OSError("permissions did not take effect")
+        except OSError as error:
+            raise AuthStoreError("Authentication storage permissions could not be secured.") from error
+
+    @staticmethod
+    def hash_identifier(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._connection() as connection:
+            connection.executescript(
+                """
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE IF NOT EXISTS oauth_states (
+                    state_hash TEXT PRIMARY KEY,
+                    verifier_encrypted BLOB NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS auth_operation_lock (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    lock_until INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO auth_operation_lock(id, lock_until) VALUES (1, 0);
+                CREATE TABLE IF NOT EXISTS auth_login_limits (
+                    client_hash TEXT NOT NULL,
+                    window_start INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    PRIMARY KEY(client_hash, window_start)
+                );
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    session_hash TEXT PRIMARY KEY,
+                    csrf_hash TEXT NOT NULL,
+                    github_user_id TEXT NOT NULL,
+                    github_login TEXT NOT NULL,
+                    access_token_encrypted BLOB NOT NULL,
+                    refresh_token_encrypted BLOB,
+                    access_expires_at INTEGER,
+                    refresh_expires_at INTEGER,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    refresh_lock_until INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx
+                    ON auth_sessions(github_user_id);
+                CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx
+                    ON auth_sessions(expires_at);
+                CREATE INDEX IF NOT EXISTS oauth_states_expiry_idx
+                    ON oauth_states(expires_at);
+                CREATE TABLE IF NOT EXISTS github_repository_selections (
+                    owner_github_user_id TEXT PRIMARY KEY,
+                    repository_id INTEGER NOT NULL CHECK (repository_id > 0),
+                    repository_name TEXT NOT NULL,
+                    full_repository_name TEXT NOT NULL,
+                    owner_login TEXT NOT NULL,
+                    is_private INTEGER NOT NULL CHECK (is_private IN (0, 1)),
+                    default_branch TEXT,
+                    updated_at INTEGER NOT NULL CHECK (updated_at > 0)
+                );
+                """
+            )
+        if self.database_path.exists():
+            self._secure_path(self.database_path, directory=False)
+
+    def _encrypt(self, value: str | None) -> bytes | None:
+        return self._fernet.encrypt(value.encode("utf-8")) if value else None
+
+    def _decrypt(self, value: bytes | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return self._fernet.decrypt(value).decode("utf-8")
+        except (InvalidToken, UnicodeDecodeError) as error:
+            raise AuthStoreError("Stored authentication data could not be decrypted.") from error
+
+    def create_oauth_state(
+        self, state: str, verifier: str, *, now: int | None = None, ttl: int = 600
+    ) -> None:
+        created_at = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute(
+                "INSERT INTO oauth_states(state_hash, verifier_encrypted, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?)",
+                (
+                    self.hash_identifier(state),
+                    self._encrypt(verifier),
+                    created_at,
+                    created_at + ttl,
+                ),
+            )
+
+    def consume_oauth_state(self, state: str, *, now: int | None = None) -> str | None:
+        current_time = int(time.time() if now is None else now)
+        state_hash = self.hash_identifier(state)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT verifier_encrypted, expires_at FROM oauth_states WHERE state_hash = ?",
+                (state_hash,),
+            ).fetchone()
+            connection.execute("DELETE FROM oauth_states WHERE state_hash = ?", (state_hash,))
+            connection.commit()
+        if row is None or row["expires_at"] <= current_time:
+            return None
+        return self._decrypt(row["verifier_encrypted"])
+
+    def create_session(
+        self,
+        *,
+        session_id: str,
+        csrf_token: str,
+        github_user_id: str,
+        github_login: str,
+        access_token: str,
+        refresh_token: str | None,
+        access_expires_at: int | None,
+        refresh_expires_at: int | None,
+        expires_at: int,
+        now: int | None = None,
+    ) -> None:
+        created_at = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute(
+                """INSERT INTO auth_sessions(
+                    session_hash, csrf_hash, github_user_id, github_login,
+                    access_token_encrypted, refresh_token_encrypted,
+                    access_expires_at, refresh_expires_at, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    self.hash_identifier(session_id),
+                    self.hash_identifier(csrf_token),
+                    str(github_user_id),
+                    github_login,
+                    self._encrypt(access_token),
+                    self._encrypt(refresh_token),
+                    access_expires_at,
+                    refresh_expires_at,
+                    created_at,
+                    expires_at,
+                ),
+            )
+
+    def get_session(
+        self, session_id: str, *, now: int | None = None
+    ) -> dict[str, Any] | None:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM auth_sessions WHERE session_hash = ?",
+                (self.hash_identifier(session_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["expires_at"] <= current_time:
+            self.delete_session(session_id)
+            return None
+        return {
+            "session_hash": row["session_hash"],
+            "csrf_hash": row["csrf_hash"],
+            "github_user_id": row["github_user_id"],
+            "github_login": row["github_login"],
+            "access_token": self._decrypt(row["access_token_encrypted"]),
+            "refresh_token": self._decrypt(row["refresh_token_encrypted"]),
+            "access_expires_at": row["access_expires_at"],
+            "refresh_expires_at": row["refresh_expires_at"],
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+            "refresh_lock_until": row["refresh_lock_until"],
+        }
+
+    def update_tokens(
+        self,
+        session_hash: str,
+        *,
+        access_token: str,
+        refresh_token: str | None,
+        access_expires_at: int | None,
+        refresh_expires_at: int | None,
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """UPDATE auth_sessions
+                   SET access_token_encrypted = ?, refresh_token_encrypted = ?,
+                       access_expires_at = ?, refresh_expires_at = ?, refresh_lock_until = 0
+                   WHERE session_hash = ?""",
+                (
+                    self._encrypt(access_token),
+                    self._encrypt(refresh_token),
+                    access_expires_at,
+                    refresh_expires_at,
+                    session_hash,
+                ),
+            )
+
+    def rotate_csrf(self, session_hash: str, csrf_token: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE auth_sessions SET csrf_hash = ? WHERE session_hash = ?",
+                (self.hash_identifier(csrf_token), session_hash),
+            )
+
+    def acquire_refresh_lock(
+        self, session_hash: str, *, now: int | None = None, lease_seconds: int = 30
+    ) -> bool:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """UPDATE auth_sessions SET refresh_lock_until = ?
+                   WHERE session_hash = ? AND refresh_lock_until <= ?""",
+                (current_time + lease_seconds, session_hash, current_time),
+            )
+            return cursor.rowcount == 1
+
+    def release_refresh_lock(self, session_hash: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE auth_sessions SET refresh_lock_until = 0 WHERE session_hash = ?",
+                (session_hash,),
+            )
+
+    def acquire_auth_operation(self, *, now: int | None = None, lease_seconds: int = 60) -> bool:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE auth_operation_lock SET lock_until = ? WHERE id = 1 AND lock_until <= ?",
+                (current_time + lease_seconds, current_time),
+            )
+            return cursor.rowcount == 1
+
+    def release_auth_operation(self) -> None:
+        with self._connection() as connection:
+            connection.execute("UPDATE auth_operation_lock SET lock_until = 0 WHERE id = 1")
+
+    def count_sessions_for_user(self, github_user_id: str, *, now: int | None = None) -> int:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            connection.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (current_time,))
+            row = connection.execute(
+                "SELECT COUNT(*) AS total FROM auth_sessions WHERE github_user_id = ?",
+                (str(github_user_id),),
+            ).fetchone()
+        return int(row["total"])
+
+    def delete_session(self, session_id: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM auth_sessions WHERE session_hash = ?",
+                (self.hash_identifier(session_id),),
+            )
+
+    @staticmethod
+    def _validate_github_user_id(github_user_id: str | int) -> str:
+        if isinstance(github_user_id, bool) or not isinstance(github_user_id, (str, int)):
+            raise AuthStoreError("GitHub repository selection data is invalid.")
+        value = str(github_user_id)
+        if (
+            not value.isascii()
+            or not value.isdigit()
+            or len(value) > 20
+            or int(value) <= 0
+        ):
+            raise AuthStoreError("GitHub repository selection data is invalid.")
+        return value
+
+    @staticmethod
+    def _validate_repository_selection(
+        repository_id: int,
+        repository_name: str,
+        full_repository_name: str,
+        owner_login: str,
+        is_private: bool,
+        default_branch: str | None,
+    ) -> None:
+        if (
+            isinstance(repository_id, bool)
+            or not isinstance(repository_id, int)
+            or repository_id <= 0
+            or repository_id > 9_223_372_036_854_775_807
+            or not isinstance(repository_name, str)
+            or not repository_name.strip()
+            or not isinstance(full_repository_name, str)
+            or not full_repository_name.strip()
+            or not isinstance(owner_login, str)
+            or not owner_login.strip()
+            or type(is_private) is not bool
+            or (default_branch is not None and not isinstance(default_branch, str))
+        ):
+            raise AuthStoreError("GitHub repository selection data is invalid.")
+
+    def save_github_repository_selection(
+        self,
+        github_user_id: str | int,
+        *,
+        repository_id: int,
+        repository_name: str,
+        full_repository_name: str,
+        owner_login: str,
+        is_private: bool,
+        default_branch: str | None,
+        now: int | None = None,
+    ) -> None:
+        """Save the single selected repository scoped to its authenticated owner."""
+        owner_id = self._validate_github_user_id(github_user_id)
+        self._validate_repository_selection(
+            repository_id,
+            repository_name,
+            full_repository_name,
+            owner_login,
+            is_private,
+            default_branch,
+        )
+        updated_at = int(time.time() if now is None else now)
+        if updated_at <= 0 or updated_at > 9_223_372_036_854_775_807:
+            raise AuthStoreError("GitHub repository selection data is invalid.")
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    """INSERT INTO github_repository_selections(
+                           owner_github_user_id, repository_id, repository_name,
+                           full_repository_name, owner_login, is_private,
+                           default_branch, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(owner_github_user_id) DO UPDATE SET
+                           repository_id = excluded.repository_id,
+                           repository_name = excluded.repository_name,
+                           full_repository_name = excluded.full_repository_name,
+                           owner_login = excluded.owner_login,
+                           is_private = excluded.is_private,
+                           default_branch = excluded.default_branch,
+                           updated_at = excluded.updated_at""",
+                    (
+                        owner_id,
+                        repository_id,
+                        repository_name,
+                        full_repository_name,
+                        owner_login,
+                        int(is_private),
+                        default_branch,
+                        updated_at,
+                    ),
+                )
+        except sqlite3.Error:
+            raise AuthStoreError("GitHub repository selection could not be saved.") from None
+
+    def get_github_repository_selection(
+        self, github_user_id: str | int
+    ) -> dict[str, Any] | None:
+        """Retrieve a selection only for the explicitly supplied authenticated owner."""
+        owner_id = self._validate_github_user_id(github_user_id)
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    """SELECT repository_id, repository_name, full_repository_name,
+                              owner_login, is_private, default_branch, updated_at
+                       FROM github_repository_selections
+                       WHERE owner_github_user_id = ?""",
+                    (owner_id,),
+                ).fetchone()
+        except sqlite3.Error:
+            raise AuthStoreError("GitHub repository selection could not be retrieved.") from None
+        if row is None:
+            return None
+        return {
+            "repository_id": row["repository_id"],
+            "repository_name": row["repository_name"],
+            "full_repository_name": row["full_repository_name"],
+            "owner_login": row["owner_login"],
+            "is_private": bool(row["is_private"]),
+            "default_branch": row["default_branch"],
+            "updated_at": row["updated_at"],
+        }
+
+    def delete_github_repository_selection(self, github_user_id: str | int) -> None:
+        """Delete only the selection owned by the explicitly supplied owner."""
+        owner_id = self._validate_github_user_id(github_user_id)
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    "DELETE FROM github_repository_selections WHERE owner_github_user_id = ?",
+                    (owner_id,),
+                )
+        except sqlite3.Error:
+            raise AuthStoreError("GitHub repository selection could not be deleted.") from None
+
+    def cleanup_expired(self, *, now: int | None = None) -> tuple[int, int]:
+        current_time = int(time.time() if now is None else now)
+        with self._connection() as connection:
+            states = connection.execute(
+                "DELETE FROM oauth_states WHERE expires_at <= ?", (current_time,)
+            ).rowcount
+            sessions = connection.execute(
+                "DELETE FROM auth_sessions WHERE expires_at <= ?", (current_time,)
+            ).rowcount
+        return int(states), int(sessions)
+
+    def record_login_attempt(
+        self, client_identifier: str, *, now: int | None = None,
+        limit: int = 10, window_seconds: int = 600,
+    ) -> bool:
+        current_time = int(time.time() if now is None else now)
+        window_start = current_time - (current_time % window_seconds)
+        client_hash = self.hash_identifier(client_identifier)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM auth_login_limits WHERE window_start < ?",
+                (window_start - window_seconds,),
+            )
+            connection.execute(
+                "INSERT INTO auth_login_limits(client_hash, window_start, attempts) VALUES (?, ?, 1) "
+                "ON CONFLICT(client_hash, window_start) DO UPDATE SET attempts = attempts + 1",
+                (client_hash, window_start),
+            )
+            row = connection.execute(
+                "SELECT attempts FROM auth_login_limits WHERE client_hash = ? AND window_start = ?",
+                (client_hash, window_start),
+            ).fetchone()
+            return int(row["attempts"]) <= limit

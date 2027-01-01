@@ -1,0 +1,163 @@
+"""Read-only, bounded GitHub repository analysis endpoints."""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+
+from . import github_auth
+from .auth_store import AuthStoreError
+from .github_repositories import (
+    GITHUB_API_ROOT,
+    GitHubAPIClient,
+    GitHubAPIError,
+    MAX_RESPONSE_BYTES,
+    _repository_metadata,
+    _repository_error_response,
+)
+
+router = APIRouter(prefix="/auth/github/repository-analysis", tags=["GitHub Repository Analysis"])
+MAX_TREE_ENTRIES = 10_000
+MAX_INVENTORY_BYTES = 2 * 1024 * 1024
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+async def no_store_repository_analysis(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/auth/github/repository-analysis/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _storage_error() -> HTTPException:
+    return HTTPException(status_code=503, detail="GitHub repository selection storage is unavailable.")
+
+
+def _api_error(error: GitHubAPIError) -> HTTPException:
+    return _repository_error_response(error)
+
+
+async def _verified_selection(request: Request, authenticated: github_auth.AuthenticatedGitHubSession):
+    try:
+        saved = github_auth._store().get_github_repository_selection(authenticated.github_user_id)
+    except AuthStoreError:
+        raise _storage_error() from None
+    if saved is None:
+        raise HTTPException(status_code=404, detail="No GitHub repository is selected.")
+    repository_id = saved.get("repository_id")
+    if type(repository_id) is not int or repository_id <= 0:
+        raise HTTPException(status_code=503, detail="GitHub repository selection data is invalid.")
+    try:
+        client = await GitHubAPIClient.from_request(request)
+        if client.github_user_id != authenticated.github_user_id:
+            raise HTTPException(status_code=401, detail="GitHub authentication session is invalid.")
+        upstream = await client.get(f"{GITHUB_API_ROOT}/repositories/{repository_id}")
+        metadata = _repository_metadata(upstream.data)
+        if metadata["id"] != repository_id:
+            raise GitHubAPIError("unexpected_response", status_code=upstream.status_code)
+    except GitHubAPIError as error:
+        raise _api_error(error) from None
+    return client, metadata
+
+
+@router.get("/metadata")
+async def repository_metadata(
+    request: Request,
+    response: Response,
+    authenticated: github_auth.AuthenticatedGitHubSession = Depends(github_auth.require_github_session),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    _client, metadata = await _verified_selection(request, authenticated)
+    return {
+        "repository_id": metadata["id"],
+        "name": metadata["name"],
+        "full_name": metadata["full_name"],
+        "owner_login": metadata["owner_login"],
+        "private": metadata["private"],
+        "description": metadata["description"],
+        "default_branch": metadata["default_branch"],
+        "updated_at": metadata["updated_at"],
+    }
+
+
+def _validate_tree_path(path: Any) -> str:
+    if not isinstance(path, str) or not path:
+        raise GitHubAPIError("unexpected_response")
+    try:
+        encoded_path = path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise GitHubAPIError("unexpected_response") from None
+    if len(encoded_path) > 4096:
+        raise GitHubAPIError("unexpected_response")
+    if path.startswith(("/", "\\")) or "\\" in path or _CONTROL_CHARS.search(path):
+        raise GitHubAPIError("unexpected_response")
+    if re.match(r"^[A-Za-z]:", path) or any(part in ("", ".", "..") for part in path.split("/")):
+        raise GitHubAPIError("unexpected_response")
+    return path
+
+
+@router.get("/structure")
+async def repository_structure(
+    request: Request,
+    response: Response,
+    authenticated: github_auth.AuthenticatedGitHubSession = Depends(github_auth.require_github_session),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    client, metadata = await _verified_selection(request, authenticated)
+    branch = metadata["default_branch"]
+    if not branch:
+        raise HTTPException(status_code=502, detail="GitHub repository has no usable default branch.")
+    repo_id = metadata["id"]
+    branch_url = f"{GITHUB_API_ROOT}/repositories/{repo_id}/branches/{urllib.parse.quote(branch, safe='')}"
+    try:
+        branch_response = await client.get(branch_url)
+        branch_data = branch_response.data
+        commit = branch_data.get("commit") if isinstance(branch_data, dict) else None
+        commit_sha = commit.get("sha") if isinstance(commit, dict) else None
+        if not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40,64}", commit_sha):
+            raise GitHubAPIError("unexpected_response", status_code=branch_response.status_code)
+        tree_response = await client.get(
+            f"{GITHUB_API_ROOT}/repositories/{repo_id}/git/trees/{commit_sha}?recursive=1"
+        )
+        tree = tree_response.data
+    except GitHubAPIError as error:
+        raise _api_error(error) from None
+    if not isinstance(tree, dict) or not isinstance(tree.get("tree"), list):
+        raise HTTPException(status_code=502, detail="GitHub returned an invalid repository tree.")
+    if type(tree.get("truncated")) is not bool:
+        raise HTTPException(status_code=502, detail="GitHub returned an invalid repository tree.")
+    if tree["truncated"]:
+        raise HTTPException(status_code=413, detail="GitHub reported a truncated repository tree.")
+    entries = tree["tree"]
+    if len(entries) > MAX_TREE_ENTRIES:
+        raise HTTPException(status_code=413, detail="Repository tree exceeds the allowed entry count.")
+    inventory = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise HTTPException(status_code=502, detail="GitHub returned an invalid repository tree.")
+        try:
+            path = _validate_tree_path(entry.get("path"))
+        except GitHubAPIError:
+            raise HTTPException(status_code=502, detail="GitHub returned an unsafe repository path.") from None
+        entry_type = entry.get("type")
+        if entry_type not in ("blob", "tree", "commit"):
+            raise HTTPException(status_code=502, detail="GitHub returned an invalid repository tree.")
+        size = entry.get("size")
+        if entry_type == "blob":
+            if type(size) is not int or size < 0:
+                raise HTTPException(status_code=502, detail="GitHub returned an invalid repository tree.")
+        else:
+            size = None
+        inventory.append({"path": path, "type": entry_type, "size": size})
+    inventory_bytes = len(json.dumps(inventory, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if inventory_bytes > MAX_INVENTORY_BYTES or inventory_bytes > MAX_RESPONSE_BYTES:
+        raise HTTPException(status_code=413, detail="Repository inventory exceeds the allowed size.")
+    counts = {"files": 0, "directories": 0, "submodules": 0}
+    for item in inventory:
+        counts[{"blob": "files", "tree": "directories", "commit": "submodules"}[item["type"]]] += 1
+    return {"repository_id": repo_id, "default_branch": branch, "commit_sha": commit_sha,
+            "entry_count": len(inventory), "counts": counts, "entries": inventory}

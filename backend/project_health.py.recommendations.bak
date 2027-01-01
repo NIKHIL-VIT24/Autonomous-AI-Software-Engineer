@@ -1,0 +1,195 @@
+
+import asyncio
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from .code_review import (
+    CodeReviewRequest,
+    review_project,
+)
+from .security_scanner import (
+    SecurityScanRequest,
+    security_scan,
+)
+from .dependency_analyzer import (
+    DependencyAnalysisRequest,
+    analyze_project_dependencies,
+)
+from .unit_test_generator import run_unit_tests
+from .code_optimizer import GENERATED_PROJECTS_DIR
+
+
+router = APIRouter(tags=["AI Project Health Dashboard"])
+
+
+class ProjectHealthRequest(BaseModel):
+    project_id: str = Field(
+        ...,
+        min_length=8,
+        max_length=8,
+        pattern=r"^[a-fA-F0-9]{8}$"
+    )
+
+
+def find_project_folder(project_id: str) -> Path:
+
+    root = Path(GENERATED_PROJECTS_DIR).resolve()
+
+    matches = [
+        path.resolve()
+        for path in root.glob(f"*_{project_id}")
+        if path.is_dir()
+    ]
+
+    if not matches:
+        raise HTTPException(
+            status_code=404,
+            detail="Project not found."
+        )
+
+    # Prefer a unique matching folder.
+    # If multiple folders share an ID, report ambiguity.
+    if len(matches) != 1:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Multiple project folders share this ID. "
+                "Please use a project with a unique ID."
+            )
+        )
+
+    project = matches[0]
+
+    if not project.is_relative_to(root):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid project path."
+        )
+
+    return project
+
+
+async def run_check(name, function, *args):
+
+    try:
+        result = await function(*args)
+
+        return {
+            "status": "completed",
+            "result": result
+        }
+
+    except HTTPException as error:
+
+        return {
+            "status": "unavailable",
+            "message": str(error.detail)
+        }
+
+    except Exception as error:
+
+        return {
+            "status": "error",
+            "message": str(error)
+        }
+
+
+@router.post("/project-health")
+async def project_health(request: ProjectHealthRequest):
+
+    project_id = request.project_id
+
+    project_folder = find_project_folder(project_id)
+
+    # Check whether existing tests are available.
+    tests_directory = project_folder / "tests"
+
+    existing_tests = (
+        tests_directory.exists()
+        and any(tests_directory.rglob("test_*.py"))
+    )
+
+    # Run independent checks.
+    code_review_task = run_check(
+        "code_review",
+        review_project,
+        CodeReviewRequest(project_id=project_id)
+    )
+
+    security_task = run_check(
+        "security",
+        security_scan,
+        SecurityScanRequest(project_id=project_id)
+    )
+
+    dependency_task = run_check(
+        "dependencies",
+        analyze_project_dependencies,
+        DependencyAnalysisRequest(project_id=project_id)
+    )
+
+    if existing_tests:
+
+        testing_task = run_check(
+            "testing",
+            run_unit_tests,
+            project_id
+        )
+
+    else:
+
+        async def tests_not_available():
+            return {
+                "status": "not_run",
+                "message": (
+                    "No existing unit tests found. "
+                    "Generate tests from the Unit Testing page first."
+                )
+            }
+
+        testing_task = tests_not_available()
+
+    (
+        code_review,
+        security,
+        dependencies,
+        testing
+    ) = await asyncio.gather(
+        code_review_task,
+        security_task,
+        dependency_task,
+        testing_task
+    )
+
+    # Optimization is intentionally not triggered automatically.
+    optimization = {
+        "status": "not_run",
+        "message": (
+            "Optimization was not run automatically. "
+            "Use the AI Code Optimization page when needed."
+        )
+    }
+
+    return {
+        "status": "completed",
+        "project_id": project_id,
+        "project_name": project_folder.name,
+
+        "health_checks": {
+            "code_review": code_review,
+            "testing": testing,
+            "security": security,
+            "dependencies": dependencies,
+            "optimization": optimization
+        },
+
+        "read_only": True,
+
+        "message": (
+            "Project health checks completed. "
+            "Review individual results and unavailable checks."
+        )
+    }

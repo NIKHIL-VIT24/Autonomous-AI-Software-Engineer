@@ -1,0 +1,23 @@
+{
+  "project_id": "30616002",
+  "repair_id": "a6ef72241fff4f76a0c86d2e88c13cba",
+  "files": [
+    {
+      "path": "main.py",
+      "original_sha256": "02aa7ff3304e8416194d4fd0acffc2a1c4a79ef390909f63daa060bd3b734a68",
+      "applied_sha256": "785b91d7ec5a7bc86d8705287f65c0c2e66cfbdfe9d37e7fb6fb1a1745e0ea0b"
+    }
+  ],
+  "verification": {
+    "status": "failed",
+    "return_code": 3221225786,
+    "timed_out": false,
+    "message": "Project tests failed; review the test output before deciding whether to roll back."
+  },
+  "rollback": {
+    "status": "completed",
+    "restored_files": [
+      "main.py"
+    ]
+  }
+}

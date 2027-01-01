@@ -1,0 +1,9 @@
+[
+    {
+        "student_id": "101",
+        "name": "Nikhil",
+        "age": 20,
+        "grade": "A",
+        "email": "nikhil@example.com"
+    }
+]

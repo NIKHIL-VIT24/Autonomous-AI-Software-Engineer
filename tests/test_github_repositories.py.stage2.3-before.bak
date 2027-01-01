@@ -1,0 +1,371 @@
+import asyncio
+import io
+import json
+import socket
+import urllib.error
+from email.message import Message
+
+import pytest
+from fastapi import HTTPException
+
+from backend import github_auth
+from backend import github_repositories as repositories
+
+
+ACCESS_TOKEN = "access-token-that-must-never-appear-in-errors"
+API_URL = "https://api.github.com/user/repos"
+
+
+class FakeResponse:
+    def __init__(self, body, *, status=200, headers=None):
+        self.status = status
+        self.headers = headers or {}
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def fake_http_error(status, *, headers=None, body=None):
+    message = Message()
+    for key, value in (headers or {}).items():
+        message[key] = str(value)
+    return urllib.error.HTTPError(
+        API_URL,
+        status,
+        "sensitive server message",
+        message,
+        io.BytesIO(body or ACCESS_TOKEN.encode()),
+    )
+
+
+def make_client():
+    return repositories.GitHubAPIClient(
+        ACCESS_TOKEN,
+        github_user_id="101",
+        github_login="test-user",
+    )
+
+
+def test_client_factory_uses_existing_session_and_refresh_aware_token_path(monkeypatch):
+    request = github_auth.Request(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/auth/github/repositories",
+            "raw_path": b"/auth/github/repositories",
+            "query_string": b"",
+            "headers": [(b"cookie", b"devpilot_session=session-value")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+        }
+    )
+    identity = github_auth.AuthenticatedGitHubSession("101", "test-user")
+    session = {"github_user_id": "101", "access_token": "expired-token"}
+    store = object()
+    access_calls = []
+    monkeypatch.setattr(github_auth, "require_github_session", lambda _request: _async_value(identity))
+    monkeypatch.setattr(github_auth, "_store", lambda: store)
+    monkeypatch.setattr(
+        github_auth,
+        "_valid_session",
+        lambda _request, _store: _async_value(("session-value", session)),
+    )
+
+    async def access_token_for_session(actual_store, session_id, actual_session):
+        access_calls.append((actual_store, session_id, actual_session))
+        return actual_session, ACCESS_TOKEN
+
+    monkeypatch.setattr(github_auth, "_access_token_for_session", access_token_for_session)
+    client = asyncio.run(repositories.GitHubAPIClient.from_request(request))
+
+    assert access_calls == [(store, "session-value", session)]
+    assert client.github_user_id == "101"
+    assert not hasattr(client, "access_token")
+    assert not hasattr(client, "refresh_token")
+
+
+async def _async_value(value):
+    return value
+
+
+def test_get_accepts_json_object_and_uses_bearer_token_and_timeout(monkeypatch):
+    calls = []
+
+    def fake_open(request, *, timeout):
+        calls.append((request, timeout))
+        return FakeResponse(b'{"id": 101, "login": "test-user"}')
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    response = asyncio.run(make_client().get(API_URL))
+
+    assert response.data == {"id": 101, "login": "test-user"}
+    assert response.status_code == 200
+    assert calls[0][0].get_header("Authorization") == f"Bearer {ACCESS_TOKEN}"
+    assert calls[0][1] == repositories.REQUEST_TIMEOUT_SECONDS
+
+
+def test_get_accepts_json_array_and_preserves_response_headers(monkeypatch):
+    link = '<https://api.github.com/user/repos?page=2&per_page=100>; rel="next"'
+    monkeypatch.setattr(
+        repositories,
+        "_open_url",
+        lambda *_args, **_kwargs: FakeResponse(
+            b'[{"id": 1}, {"id": 2}]', headers={"Link": link, "X-Trace-Id": "trace-1"}
+        ),
+    )
+    response = asyncio.run(make_client().get(API_URL))
+
+    assert response.data == [{"id": 1}, {"id": 2}]
+    assert response.header("link") == link
+    assert response.header("x-trace-id") == "trace-1"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.github.com/user/repos",
+        "https://api.github.com.evil.example/user/repos",
+        "https://evil.example/user/repos",
+        "https://user:pass@api.github.com/user/repos",
+        "https://api.github.com:444/user/repos",
+    ],
+)
+def test_untrusted_api_urls_are_rejected_before_transport(monkeypatch, url):
+    called = []
+    monkeypatch.setattr(repositories, "_open_url", lambda *_args, **_kwargs: called.append(True))
+
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(url))
+
+    assert error.value.code == "invalid_url"
+    assert called == []
+
+
+def test_next_page_url_is_validated_and_unexpected_host_is_rejected():
+    valid = '<https://api.github.com/user/repos?page=2>; rel="next"'
+    invalid = '<https://attacker.example/collect?page=2>; rel="next"'
+
+    assert repositories._next_page_url(valid) == "https://api.github.com/user/repos?page=2"
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        repositories._next_page_url(invalid)
+    assert error.value.code == "invalid_url"
+
+
+def test_redirects_are_not_followed_and_are_sanitized(monkeypatch):
+    handlers = []
+    calls = []
+
+    class FakeOpener:
+        def open(self, _request, *, timeout):
+            calls.append(timeout)
+            raise fake_http_error(302, headers={"Location": "https://evil.example/"})
+
+    def build_opener(*registered_handlers):
+        handlers.extend(registered_handlers)
+        return FakeOpener()
+
+    monkeypatch.setattr(repositories.urllib.request, "build_opener", build_opener)
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert handlers[0] is repositories._RejectRedirectHandler
+    assert handlers[0]().redirect_request(
+        None, None, 302, "Found", {}, "https://evil.example/"
+    ) is None
+    assert calls == [repositories.REQUEST_TIMEOUT_SECONDS]
+    assert error.value.code == "redirect_rejected"
+    assert ACCESS_TOKEN not in str(error.value)
+    assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize("per_page", [0, 101, True, 1.5, "100"])
+def test_page_size_must_be_integer_between_one_and_one_hundred(per_page):
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().paginate(API_URL, per_page=per_page))
+
+    assert error.value.code == "invalid_page_size"
+
+
+def test_page_size_in_request_url_is_also_bounded(monkeypatch):
+    called = []
+    monkeypatch.setattr(repositories, "_open_url", lambda *_args, **_kwargs: called.append(True))
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(f"{API_URL}?per_page=101"))
+    assert error.value.code == "invalid_page_size"
+    assert called == []
+
+
+def test_pagination_follows_safe_next_links_and_applies_page_size(monkeypatch):
+    calls = []
+
+    def fake_open(request, *, timeout):
+        calls.append((request.full_url, timeout))
+        if len(calls) == 1:
+            return FakeResponse(
+                b'[{"id": 1}]',
+                headers={"Link": '<https://api.github.com/user/repos?page=2>; rel="next"'},
+            )
+        return FakeResponse(b'[{"id": 2}]')
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    result = asyncio.run(make_client().paginate(API_URL, per_page=25, max_pages=2))
+
+    assert result == [{"id": 1}, {"id": 2}]
+    assert "per_page=25" in calls[0][0]
+    assert "per_page=25" in calls[1][0]
+    assert len(calls) == 2
+
+
+def test_pagination_limit_is_bounded_and_never_returns_partial_results(monkeypatch):
+    calls = []
+
+    def fake_open(_request, *, timeout):
+        calls.append(timeout)
+        page = len(calls) + 1
+        return FakeResponse(
+            b"[]",
+            headers={"Link": f'<https://api.github.com/user/repos?page={page}>; rel="next"'},
+        )
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().paginate(API_URL, max_pages=2))
+
+    assert error.value.code == "pagination_limit"
+    assert len(calls) == 2
+
+
+def test_pagination_limit_argument_cannot_exceed_global_bound():
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(
+            make_client().paginate(
+                API_URL, max_pages=repositories.MAX_PAGINATION_PAGES + 1
+            )
+        )
+    assert error.value.code == "invalid_pagination_limit"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_code"),
+    [(401, "unauthorized"), (403, "forbidden"), (404, "not_found"), (422, "validation_failed")],
+)
+def test_http_errors_are_normalized_without_response_secrets(
+    monkeypatch, status, expected_code
+):
+    def fake_open(*_args, **_kwargs):
+        raise fake_http_error(status, body=f"private body {ACCESS_TOKEN}".encode())
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert error.value.code == expected_code
+    assert error.value.status_code == status
+    assert ACCESS_TOKEN not in str(error.value)
+    assert ACCESS_TOKEN not in repr(error.value.__dict__)
+    assert error.value.__context__ is None
+
+
+def test_rate_limit_errors_include_only_safe_retry_metadata(monkeypatch):
+    def fake_open(*_args, **_kwargs):
+        raise fake_http_error(
+            403,
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": "1893456000",
+                "Retry-After": "45",
+                "X-Private-Header": ACCESS_TOKEN,
+            },
+        )
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert error.value.code == "rate_limited"
+    assert error.value.retry_after == 45
+    assert error.value.rate_limit_reset == 1893456000
+    assert ACCESS_TOKEN not in str(error.value)
+    assert ACCESS_TOKEN not in repr(error.value.__dict__)
+    assert error.value.__context__ is None
+
+
+def test_429_is_normalized_as_rate_limit(monkeypatch):
+    monkeypatch.setattr(
+        repositories,
+        "_open_url",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(fake_http_error(429)),
+    )
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+    assert error.value.code == "rate_limited"
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (socket.timeout(ACCESS_TOKEN), "timeout"),
+        (urllib.error.URLError(ACCESS_TOKEN), "network_error"),
+        (OSError(ACCESS_TOKEN), "network_error"),
+    ],
+)
+def test_timeout_and_network_failures_do_not_expose_exception_text(
+    monkeypatch, failure, expected_code
+):
+    def fake_open(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(repositories, "_open_url", fake_open)
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert error.value.code == expected_code
+    assert ACCESS_TOKEN not in str(error.value)
+    assert ACCESS_TOKEN not in repr(error.value.__dict__)
+    assert error.value.__context__ is None
+
+
+def test_malformed_json_is_normalized_without_echoing_body(monkeypatch):
+    monkeypatch.setattr(
+        repositories,
+        "_open_url",
+        lambda *_args, **_kwargs: FakeResponse(f"not-json {ACCESS_TOKEN}".encode()),
+    )
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert error.value.code == "malformed_json"
+    assert ACCESS_TOKEN not in str(error.value)
+    assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize("body", [b'"token-value"', b"null", b"42", b"true"])
+def test_unexpected_json_shapes_are_rejected(monkeypatch, body):
+    monkeypatch.setattr(
+        repositories, "_open_url", lambda *_args, **_kwargs: FakeResponse(body)
+    )
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().get(API_URL))
+
+    assert error.value.code == "unexpected_response"
+
+
+def test_paginated_response_must_be_a_json_array(monkeypatch):
+    monkeypatch.setattr(
+        repositories,
+        "_open_url",
+        lambda *_args, **_kwargs: FakeResponse(b'{"repositories": []}'),
+    )
+    with pytest.raises(repositories.GitHubAPIError) as error:
+        asyncio.run(make_client().paginate(API_URL))
+    assert error.value.code == "unexpected_response"

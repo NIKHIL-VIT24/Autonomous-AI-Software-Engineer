@@ -1,0 +1,20 @@
+{
+  "project_id": "30616002",
+  "repair_id": "3d9e7d021fff4570abcca16a52ff649f",
+  "files": [
+    {
+      "path": "main.py",
+      "original_sha256": "02aa7ff3304e8416194d4fd0acffc2a1c4a79ef390909f63daa060bd3b734a68",
+      "applied_sha256": "f448319634b699263456e44bd09fb4840718fdfe220904557b246de61df1a14c"
+    }
+  ],
+  "verification": {
+    "status": "passed",
+    "return_code": 0,
+    "timed_out": false,
+    "message": "All existing pytest tests passed."
+  },
+  "rollback": {
+    "status": "not_started"
+  }
+}
