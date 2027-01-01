@@ -16,6 +16,10 @@ services:
       - devpilot_generated_projects:/app/generated_projects
       - devpilot_repair_backups:/app/repair_backups
       - devpilot_repair_previews:/app/repair_previews
+      - devpilot_documentation_backups:/app/documentation_backups
+      - devpilot_documentation_previews:/app/documentation_previews
+      - devpilot_optimization_backups:/app/optimization_backups
+      - devpilot_optimization_previews:/app/optimization_previews
       - devpilot_orchestration_runs:/app/orchestration_runs
     restart: unless-stopped
     security_opt:
@@ -39,4 +43,8 @@ volumes:
   devpilot_generated_projects:
   devpilot_repair_backups:
   devpilot_repair_previews:
+  devpilot_documentation_backups:
+  devpilot_documentation_previews:
+  devpilot_optimization_backups:
+  devpilot_optimization_previews:
   devpilot_orchestration_runs:

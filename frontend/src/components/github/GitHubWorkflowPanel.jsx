@@ -7,6 +7,8 @@ export default function GitHubWorkflowPanel({ githubAuth, githubSelection }) {
   const [baseBranch, setBaseBranch] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
   const [activeDevBranch, setActiveDevBranch] = useState("");
+  const activeDevBranchMeta = branches.find((branch) => branch.name === activeDevBranch) || null;
+  const expectedHeadSha = activeDevBranchMeta?.commit_sha || "";
 
   const [codeChanges, setCodeChanges] = useState([]);
   const [selectedChangeId, setSelectedChangeId] = useState("");
@@ -167,6 +169,7 @@ export default function GitHubWorkflowPanel({ githubAuth, githubSelection }) {
           branch_name: activeDevBranch,
           base_branch: baseBranch,
           commit_message: commitMessage.trim() || undefined,
+          expected_head_sha: expectedHeadSha || undefined,
           approved: true,
         }),
       });
@@ -174,7 +177,12 @@ export default function GitHubWorkflowPanel({ githubAuth, githubSelection }) {
       setNotice(`Committed (${String(result.commit_sha || "").slice(0, 10)}) and pushed to '${result.branch_name}'.`);
       await refreshAll();
     } catch (err) {
-      setError(err.message || "Commit and push failed.");
+      const msg = err.message || "Commit and push failed.";
+      setError(
+        /moved|conflict|409/i.test(msg)
+          ? `${msg} Refresh the workflow branches to review the latest head SHA before retrying.`
+          : msg
+      );
     } finally {
       setLoading(false);
     }
@@ -345,6 +353,12 @@ export default function GitHubWorkflowPanel({ githubAuth, githubSelection }) {
             <strong>Selected change:</strong> <code>{selectedChangeDetail.change_id}</code> ({selectedChangeDetail.status})
             {" · "}
             <strong>Target branch:</strong> <code>{activeDevBranch || "none selected"}</code>
+            {expectedHeadSha && (
+              <>
+                {" · "}
+                <strong>Expected head SHA:</strong> <code>{expectedHeadSha.slice(0, 12)}</code>
+              </>
+            )}
           </p>
           <ul>
             {(selectedChangeDetail.changes || []).map((file) => (

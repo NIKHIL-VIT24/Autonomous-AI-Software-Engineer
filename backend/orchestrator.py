@@ -48,6 +48,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 GENERATED_PROJECTS_DIR = BASE_DIR / "generated_projects"
 RUNS_DIR = BASE_DIR / "orchestration_runs"
 RUN_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+RUN_LOCK_TTL_SECONDS = 120
 
 
 class StartRunRequest(BaseModel):
@@ -80,7 +81,81 @@ def _run_file(run_id: str) -> Path:
     return resolve_storage_path(root, f"{run_id}.json", must_exist=False, allowed_root=BASE_DIR)
 
 
-def _save_run(run: dict[str, Any]) -> dict[str, Any]:
+def _lock_file(run_id: str) -> Path:
+    if not RUN_ID_PATTERN.fullmatch(run_id):
+        raise HTTPException(status_code=400, detail="Invalid orchestration run ID.")
+    root = ensure_safe_directory(RUNS_DIR, create=True, allowed_root=BASE_DIR)
+    return resolve_storage_path(root, f"{run_id}.lock", must_exist=False, allowed_root=BASE_DIR)
+
+
+def _acquire_run_lock(run_id: str, *, ttl_seconds: int = RUN_LOCK_TTL_SECONDS) -> str:
+    """Acquire an exclusive per-run lockfile with an ownership token and stale recovery."""
+    lock_path = _lock_file(run_id)
+    now = int(time.time())
+    token = uuid.uuid4().hex
+    payload = json.dumps({"token": token, "expires_at": now + ttl_seconds})
+
+    for _attempt in range(2):
+        try:
+            with lock_path.open("x", encoding="utf-8") as handle:
+                handle.write(payload)
+            return token
+        except FileExistsError:
+            try:
+                existing = json.loads(lock_path.read_text(encoding="utf-8"))
+                expires_at = int(existing.get("expires_at", 0))
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                expires_at = 0
+            if expires_at <= now:
+                # Reclaim expired/corrupt lock once, then retry exclusive creation.
+                try:
+                    lock_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                continue
+            raise HTTPException(
+                status_code=409,
+                detail="This orchestration run is currently being processed by another request.",
+            )
+    raise HTTPException(
+        status_code=409,
+        detail="This orchestration run is currently being processed by another request.",
+    )
+
+
+def _is_run_lock_owner(run_id: str, token: str) -> bool:
+    lock_path = _lock_file(run_id)
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return data.get("token") == token and int(data.get("expires_at", 0)) > int(time.time())
+
+
+def _release_run_lock(run_id: str, token: str) -> bool:
+    lock_path = _lock_file(run_id)
+    if not lock_path.is_file():
+        return False
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if data.get("token") != token:
+        return False
+    try:
+        lock_path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _save_run(run: dict[str, Any], *, lock_token: str | None = None) -> dict[str, Any]:
+    if lock_token is not None and not _is_run_lock_owner(run["run_id"], lock_token):
+        raise HTTPException(
+            status_code=409,
+            detail="Run lock expired or was superseded; refusing stale state write.",
+        )
+    run["revision"] = int(run.get("revision", 0)) + 1
     run["updated_at"] = int(time.time())
     _atomic_write_json(_run_file(run["run_id"]), run)
     return run
@@ -160,6 +235,7 @@ async def start_orchestration_run(request: StartRunRequest) -> dict[str, Any]:
         "isolation": isolation,
         "error": None,
         "auto_merge_disabled": True,
+        "revision": 0,
         "created_at": int(time.time()),
         "updated_at": int(time.time()),
     }
@@ -214,7 +290,15 @@ async def get_orchestration_run(run_id: str) -> dict[str, Any]:
 
 @router.post("/runs/{run_id}/advance")
 async def advance_orchestration_run(run_id: str, request: AdvanceRunRequest) -> dict[str, Any]:
-    """Advance an orchestration run across explicit approval gates."""
+    """Advance an orchestration run across explicit approval gates under a per-run lock."""
+    lock_token = _acquire_run_lock(run_id)
+    try:
+        return await _advance_locked_run(run_id, request, lock_token)
+    finally:
+        _release_run_lock(run_id, lock_token)
+
+
+async def _advance_locked_run(run_id: str, request: AdvanceRunRequest, lock_token: str) -> dict[str, Any]:
     run = _load_run(run_id)
     status = run["status"]
 
@@ -224,7 +308,7 @@ async def advance_orchestration_run(run_id: str, request: AdvanceRunRequest) -> 
         run["status"] = "cancelled"
         run["current_stage"] = "cancelled"
         run["steps"].append(_step_record("cancel", "completed", "Run cancelled by user. No further actions performed."))
-        return _save_run(run)
+        return _save_run(run, lock_token=lock_token)
 
     if status in {"completed_verified", "cancelled", "failed"}:
         raise HTTPException(status_code=409, detail=f"Run is already in terminal state '{status}'.")
@@ -299,7 +383,7 @@ async def advance_orchestration_run(run_id: str, request: AdvanceRunRequest) -> 
             run["current_stage"] = "verification"
             run["steps"].append(_step_record("verification", "unavailable", "No automated test suite available; cannot mark run as test-verified."))
 
-        return _save_run(run)
+        return _save_run(run, lock_token=lock_token)
 
     if status == "awaiting_repair_approval":
         preview = run.get("repair_preview") or {}
@@ -317,7 +401,7 @@ async def advance_orchestration_run(run_id: str, request: AdvanceRunRequest) -> 
             run["status"] = "failed"
             run["error"] = str(exc.detail)
             run["steps"].append(_step_record("repair_apply", "failed", run["error"]))
-            return _save_run(run)
+            return _save_run(run, lock_token=lock_token)
 
         verification = apply_res.get("verification") or {}
         if verification.get("status") == "passed":
@@ -329,6 +413,6 @@ async def advance_orchestration_run(run_id: str, request: AdvanceRunRequest) -> 
             run["current_stage"] = "repair_failed"
             run["steps"].append(_step_record("repair_verify", "failed", "Post-repair tests failed; manual rollback is available."))
 
-        return _save_run(run)
+        return _save_run(run, lock_token=lock_token)
 
     raise HTTPException(status_code=409, detail=f"Cannot advance run from state '{status}'.")

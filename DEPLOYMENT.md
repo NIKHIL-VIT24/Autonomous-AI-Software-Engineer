@@ -63,7 +63,21 @@ docker compose up --build -d
 - When Docker is unavailable, DevPilot falls back to a host subprocess using `safe_subprocess_env()` (minimal OS allowlist preventing leakage of `GEMINI_API_KEY`, GitHub secrets, and encryption keys).
 - **Important:** Host subprocess fallback is **not** a secure sandbox. Responses explicitly return `"sandboxed": false` and `"isolation_mode": "subprocess_fallback"`.
 
-## 6. SQLite Backup & Recovery
+## 6. Persistent Volumes, Backup & Recovery
+
+`docker-compose.yml` mounts dedicated named volumes for all backend state directories (matching `BASE_DIR = /app`):
+- `devpilot_auth_data` → `/app/backend/auth_data`
+- `devpilot_generated_projects` → `/app/generated_projects`
+- `devpilot_repair_backups` → `/app/repair_backups`
+- `devpilot_repair_previews` → `/app/repair_previews`
+- `devpilot_documentation_backups` → `/app/documentation_backups`
+- `devpilot_documentation_previews` → `/app/documentation_previews`
+- `devpilot_optimization_backups` → `/app/optimization_backups`
+- `devpilot_optimization_previews` → `/app/optimization_previews`
+- `devpilot_orchestration_runs` → `/app/orchestration_runs`
+
+Note: If running `DEVPILOT_SANDBOX_MODE=docker` for automated `pytest` execution inside containers, set `DEVPILOT_SANDBOX_IMAGE` to an image that includes `pytest`.
+
 Back up **both** the SQLite database file (while consistent) **and** `GITHUB_TOKEN_ENCRYPTION_KEY`:
 ```bash
 # Consistent online SQLite backup

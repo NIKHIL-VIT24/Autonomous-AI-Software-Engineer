@@ -22,7 +22,7 @@ from .project_store import (
     safe_subprocess_env,
 )
 from .findings import deduplicate_findings
-from .sandbox import get_isolation_status
+from .sandbox import build_execution_plan
 
 
 # ==========================================
@@ -711,20 +711,40 @@ async def run_unit_tests(
         "no:cacheprovider",
         f"--junitxml={report_path}"
     ]
+    docker_inner_command = [
+        "python",
+        "-m",
+        "pytest",
+        *[f"/workspace/{path.relative_to(project_dir).as_posix()}" for path in test_files],
+        "-v",
+        "--tb=short",
+        "-p",
+        "no:cacheprovider",
+        "--junitxml=/workspace/unit_test_report.xml",
+    ]
+
+    try:
+        plan = build_execution_plan(
+            project_dir,
+            command,
+            docker_inner_command=docker_inner_command,
+        )
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
     try:
 
         process = await asyncio.to_thread(
             subprocess.run,
-            command,
-            cwd=str(project_dir),
+            plan["command"],
+            cwd=plan["cwd"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=PYTEST_TIMEOUT,
             shell=False,
-            env=safe_subprocess_env(),
+            env=plan["env"],
         )
 
         test_results = parse_junit_report(
@@ -763,7 +783,6 @@ async def run_unit_tests(
         if status != "failed":
             findings = []
 
-        isolation = get_isolation_status()
         return {
             "status": status,
             "project_id": project_id,
@@ -775,9 +794,9 @@ async def run_unit_tests(
             "stdout": process.stdout,
             "stderr": process.stderr,
             "timed_out": False,
-            "isolation_mode": "subprocess_fallback",
-            "sandboxed": False,
-            "isolation_warning": isolation["warning"],
+            "isolation_mode": plan["isolation_mode"],
+            "sandboxed": plan["sandboxed"],
+            "isolation_warning": plan["isolation_warning"],
             "message": message
         }
 
@@ -813,6 +832,9 @@ async def run_unit_tests(
             "stdout": stdout,
             "stderr": stderr,
             "timed_out": True,
+            "isolation_mode": plan["isolation_mode"],
+            "sandboxed": plan["sandboxed"],
+            "isolation_warning": plan["isolation_warning"],
             "message": (
                 f"Unit tests exceeded the "
                 f"{PYTEST_TIMEOUT}-second time limit."

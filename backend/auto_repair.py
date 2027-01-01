@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from google.genai import types
 from . import ai_client
 from .code_review import CodeReviewRequest, review_project
-from .sandbox import get_isolation_status
+from .sandbox import build_execution_plan, get_isolation_status
 from .project_store import (
     directory_tree_contains_link,
     ensure_safe_directory,
@@ -799,11 +799,22 @@ def run_project_tests(project_dir: Path) -> dict:
             "message": "No existing pytest tests were found; verification was not run."
         }
 
+    sorted_tests = sorted(test_files)
     command = [
         sys.executable,
         "-m",
         "pytest",
-        *[str(test_file) for test_file in sorted(test_files)],
+        *[str(test_file) for test_file in sorted_tests],
+        "-v",
+        "--tb=short",
+        "-p",
+        "no:cacheprovider",
+    ]
+    docker_inner_command = [
+        "python",
+        "-m",
+        "pytest",
+        *[f"/workspace/{test_file.relative_to(project_root).as_posix()}" for test_file in sorted_tests],
         "-v",
         "--tb=short",
         "-p",
@@ -811,22 +822,45 @@ def run_project_tests(project_dir: Path) -> dict:
     ]
 
     try:
-        process = subprocess.run(
+        plan = build_execution_plan(
+            project_root,
             command,
-            cwd=str(project_root),
+            docker_inner_command=docker_inner_command,
+        )
+    except RuntimeError as error:
+        isolation = get_isolation_status()
+        return {
+            "status": "unavailable",
+            "return_code": None,
+            "timed_out": False,
+            "isolation_mode": "docker_required_unavailable",
+            "sandboxed": False,
+            "isolation_warning": str(error) or isolation["warning"],
+            "stdout": "",
+            "stderr": str(error)[:15000],
+            "message": str(error),
+        }
+
+    try:
+        process = subprocess.run(
+            plan["command"],
+            cwd=plan["cwd"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=PYTEST_TIMEOUT,
             shell=False,
-            env=safe_subprocess_env(),
+            env=plan["env"],
         )
     except subprocess.TimeoutExpired as error:
         return {
             "status": "failed",
             "return_code": None,
             "timed_out": True,
+            "isolation_mode": plan["isolation_mode"],
+            "sandboxed": plan["sandboxed"],
+            "isolation_warning": plan["isolation_warning"],
             "stdout": _decode_process_output(error.stdout)[:15000],
             "stderr": _decode_process_output(error.stderr)[:15000],
             "message": f"Project tests exceeded the {PYTEST_TIMEOUT}-second timeout."
@@ -836,20 +870,22 @@ def run_project_tests(project_dir: Path) -> dict:
             "status": "unavailable",
             "return_code": None,
             "timed_out": False,
+            "isolation_mode": plan["isolation_mode"],
+            "sandboxed": plan["sandboxed"],
+            "isolation_warning": plan["isolation_warning"],
             "stdout": "",
             "stderr": str(error)[:15000],
             "message": "Could not start pytest; verification was unavailable."
         }
 
     passed = process.returncode == 0
-    isolation = get_isolation_status()
     return {
         "status": "passed" if passed else "failed",
         "return_code": process.returncode,
         "timed_out": False,
-        "isolation_mode": "subprocess_fallback",
-        "sandboxed": False,
-        "isolation_warning": isolation["warning"],
+        "isolation_mode": plan["isolation_mode"],
+        "sandboxed": plan["sandboxed"],
+        "isolation_warning": plan["isolation_warning"],
         "stdout": (process.stdout or "")[:15000],
         "stderr": (process.stderr or "")[:15000],
         "message": (

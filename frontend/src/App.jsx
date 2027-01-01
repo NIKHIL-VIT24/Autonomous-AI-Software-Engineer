@@ -112,6 +112,8 @@ function App() {
   const [optimizationResult, setOptimizationResult] = useState(null);
   const [optimizationError, setOptimizationError] = useState("");
   const [optimizationApplyResult, setOptimizationApplyResult] = useState(null);
+  const [optimizationRollingBack, setOptimizationRollingBack] = useState(false);
+  const [optimizationRollbackResult, setOptimizationRollbackResult] = useState(null);
 
     // AI Security Scanner
   const [showSecurityScanner, setShowSecurityScanner] = useState(false);
@@ -1376,6 +1378,7 @@ function App() {
     setOptimizationApplying(true);
     setOptimizationError("");
     setOptimizationApplyResult(null);
+    setOptimizationRollbackResult(null);
 
     try {
       const response = await fetch(`${API_URL}/apply-optimization`, {
@@ -1386,6 +1389,7 @@ function App() {
         body: JSON.stringify({
           project_id: selectedProject.project_id,
           approved: true,
+          opt_id: optimizationResult.opt_id || undefined,
         }),
       });
 
@@ -1420,6 +1424,43 @@ function App() {
       setOptimizationError(error.message || "Could not apply the optimization.");
     } finally {
       setOptimizationApplying(false);
+    }
+  };
+
+  // Roll back the most recently applied optimization using verified backups.
+  const handleRollbackOptimization = async () => {
+    const optId = optimizationApplyResult?.opt_id;
+    if (!selectedProject?.project_id || !optId) {
+      setOptimizationError("Optimization rollback metadata is unavailable.");
+      return;
+    }
+    if (!window.confirm("Roll back this optimization from its verified backup?")) {
+      return;
+    }
+    setOptimizationRollingBack(true);
+    setOptimizationError("");
+    setOptimizationNotice("");
+    try {
+      const response = await fetch(`${API_URL}/rollback-optimization`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: selectedProject.project_id,
+          opt_id: optId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== "success") {
+        throw new Error(data.detail || "Could not roll back the optimization.");
+      }
+      setOptimizationRollbackResult(data);
+      setOptimizationNotice(data.message || "Optimization rolled back successfully.");
+      recordActivity(`Rolled back optimization ${optId.slice(0, 8)} for ${selectedProject.project_name}`);
+      await refreshSelectedProjectFiles();
+    } catch (error) {
+      setOptimizationError(error.message || "Could not roll back the optimization.");
+    } finally {
+      setOptimizationRollingBack(false);
     }
   };
 
@@ -1757,15 +1798,18 @@ function App() {
             optimizationLoading={optimizationLoading}
             optimizationApplying={optimizationApplying}
             optimizationCancelling={optimizationCancelling}
+            optimizationRollingBack={optimizationRollingBack}
             optimizationResult={optimizationResult}
             optimizationError={optimizationError}
             optimizationNotice={optimizationNotice}
             optimizationApplyResult={optimizationApplyResult}
+            optimizationRollbackResult={optimizationRollbackResult}
             optimizationPreviewEntries={optimizationPreviewEntries}
             optimizationChangedCount={optimizationChangedCount}
             onOptimize={handleOptimizeCode}
             onApply={handleApplyOptimization}
             onCancel={handleCancelOptimization}
+            onRollback={handleRollbackOptimization}
             onRunProject={handleRunProject}
             runLoading={runLoading}
           />

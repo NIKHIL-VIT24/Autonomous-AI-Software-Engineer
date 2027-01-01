@@ -21,6 +21,8 @@ export default function AutonomousWorkflowPanel({ selectedProject, onNavigate, o
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [rollingBack, setRollingBack] = useState(false);
+  const [rollbackResult, setRollbackResult] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,11 +98,36 @@ export default function AutonomousWorkflowPanel({ selectedProject, onNavigate, o
 
   const handleLoadRun = async (runId) => {
     setError("");
+    setRollbackResult(null);
     try {
       const data = await apiJson(`/orchestrate/runs/${runId}`, { cache: "no-store" });
       setActiveRun(data);
     } catch (err) {
       setError(err.message || "Could not load orchestration run.");
+    }
+  };
+
+  const handleRollbackRepair = async () => {
+    const repairId = activeRun?.repair_apply_result?.repair_id;
+    const projectId = activeRun?.project_id;
+    if (!repairId || !projectId) return;
+    if (!window.confirm("Roll back the applied repair from its verified backup?")) return;
+    setRollingBack(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiJson("/rollback-repair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, repair_id: repairId }),
+      });
+      setRollbackResult(result);
+      setNotice(result.message || "Repair changes rolled back successfully.");
+      onRecordActivity?.(`Rolled back repair ${repairId.slice(0, 8)} for run ${activeRun.run_id.slice(0, 8)}`);
+    } catch (err) {
+      setError(err.message || "Could not roll back repair changes.");
+    } finally {
+      setRollingBack(false);
     }
   };
 
@@ -241,6 +268,31 @@ export default function AutonomousWorkflowPanel({ selectedProject, onNavigate, o
                   Cancel Run
                 </button>
               </div>
+            </div>
+          )}
+
+          {activeRun.status === "repair_verification_failed" && (
+            <div className="repair-approval-controls" style={{ borderColor: "#ef4444", background: "rgba(239, 68, 68, 0.08)" }}>
+              <h3 style={{ color: "#f87171" }}>Post-Repair Verification Failed</h3>
+              <p>
+                The applied repair did not pass automated pytest verification. You may roll back
+                the modified files from the preserved backup after hash verification.
+              </p>
+              {rollbackResult ? (
+                <p className="approval-message" role="status">
+                  {rollbackResult.message} Restored:{" "}
+                  {(rollbackResult.restored_files || []).join(", ")}.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  className="generate-project-button"
+                  disabled={rollingBack || loading || !activeRun.repair_apply_result?.repair_id}
+                  onClick={handleRollbackRepair}
+                >
+                  {rollingBack ? "Rolling Back…" : "Rollback Repair Changes"}
+                </button>
+              )}
             </div>
           )}
 
