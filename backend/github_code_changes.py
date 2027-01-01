@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import github_auth
@@ -49,6 +49,10 @@ class StrictModel(BaseModel):
 class GenerateChangesRequest(StrictModel):
     file_paths: list[str] = Field(max_length=MAX_SOURCE_FILES)
     create_paths: list[str] = Field(default_factory=list, max_length=3)
+
+
+class RollbackCodeChangeRequest(StrictModel):
+    confirmed: bool = False
 
 
 class CodeDecisionRequest(StrictModel):
@@ -514,6 +518,54 @@ def _get_change(store, user_id: str, change_id: str) -> tuple[dict[str, Any], Pa
     return record, directory, _load_manifest(directory, record)
 
 
+def _public_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Return owner-scoped summary without exposing internal filesystem paths."""
+    return {
+        "change_id": record["change_id"],
+        "repository_id": record["repository_id"],
+        "issue_number": record["issue_number"],
+        "plan_id": record["plan_id"],
+        "analyzed_commit_sha": record["analyzed_commit_sha"],
+        "status": record["status"],
+        "rollback_status": record.get("rollback_status"),
+        "rollback_error": record.get("rollback_error"),
+        "rolled_back_at": record.get("rolled_back_at"),
+        "created_at": record["created_at"],
+        "updated_at": record["updated_at"],
+    }
+
+
+@router.get("/issue-code-changes")
+async def list_code_changes(
+    response: Response,
+    status: str | None = Query(default=None),
+    repository_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    authenticated: github_auth.AuthenticatedGitHubSession = Depends(github_auth.require_github_session),
+) -> dict[str, Any]:
+    """List owner-scoped GitHub code-change operations without internal paths or secrets."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        records, total = github_auth._store().list_github_code_changes(
+            authenticated.github_user_id,
+            status=status,
+            repository_id=repository_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AuthStoreError as error:
+        if "invalid" in str(error).casefold():
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        raise HTTPException(status_code=503, detail="Code change storage is unavailable.") from None
+    return {
+        "code_changes": [_public_record(record) for record in records],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.get("/issue-code-changes/{change_id}")
 async def get_code_changes(
     change_id: str, response: Response,
@@ -679,3 +731,111 @@ async def apply_code_changes(
     manifest = _load_manifest(directory, applied)
     _save_manifest(directory, manifest)
     return _public_manifest(manifest)
+
+
+def _rollback_workspace_changes(directory: Path, manifest: dict[str, Any]) -> list[str]:
+    """Verify hashes before restoring modified files and removing newly created files."""
+    workspace = ensure_safe_directory(directory / "workspace", allowed_root=directory)
+    backup_root = directory / "backups"
+    changes = manifest["changes"]
+    restore_plan: list[tuple[dict[str, Any], Path, bytes | None]] = []
+
+    for change in changes:
+        target = _safe_workspace_file(workspace, change["path"], must_exist=True)
+        current_bytes = target.read_bytes()
+        if _sha256(current_bytes) != change["proposed_sha256"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{change['path']} changed after apply; rollback refused to protect newer edits.",
+            )
+        if change["change_type"] == "modify":
+            safe_backups = ensure_safe_directory(backup_root, allowed_root=directory)
+            backup_file = _safe_workspace_file(safe_backups, change["path"], must_exist=True)
+            original_bytes = backup_file.read_bytes()
+            if _sha256(original_bytes) != change["original_sha256"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Backup for {change['path']} failed its integrity check.",
+                )
+            restore_plan.append((change, target, original_bytes))
+        else:
+            restore_plan.append((change, target, None))
+
+    restored_paths: list[str] = []
+    for change, target, original_bytes in restore_plan:
+        if change["change_type"] == "create":
+            target.unlink()
+        else:
+            assert original_bytes is not None
+            _write_atomic(target, original_bytes)
+        restored_paths.append(change["path"])
+    return restored_paths
+
+
+@router.post("/issue-code-changes/{change_id}/rollback")
+async def rollback_code_changes(
+    change_id: str,
+    payload: RollbackCodeChangeRequest,
+    request: Request,
+    response: Response,
+    authenticated: github_auth.AuthenticatedGitHubSession = Depends(github_auth.require_github_session),
+) -> dict[str, Any]:
+    """Manually roll back an applied owner-scoped GitHub code change after hash verification."""
+    response.headers["Cache-Control"] = "no-store"
+    from .github_repositories import _require_selection_origin_and_csrf
+    await _require_selection_origin_and_csrf(request, authenticated)
+    if not payload.confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation is required before rolling back code changes.",
+        )
+
+    store = github_auth._store()
+    record, directory, manifest = _get_change(store, authenticated.github_user_id, change_id)
+    if record["status"] != "Applied":
+        raise HTTPException(
+            status_code=409,
+            detail="Only applied code changes can be rolled back.",
+        )
+    if record.get("rollback_status") == "rolled_back":
+        raise HTTPException(
+            status_code=409,
+            detail="These code changes have already been rolled back.",
+        )
+
+    try:
+        restored_files = _rollback_workspace_changes(directory, manifest)
+    except HTTPException as error:
+        store.update_github_code_change_rollback(
+            authenticated.github_user_id,
+            change_id,
+            rollback_status="rollback_failed",
+            rollback_error=str(error.detail),
+        )
+        raise
+    except Exception:
+        error_msg = "Rollback could not be completed safely."
+        store.update_github_code_change_rollback(
+            authenticated.github_user_id,
+            change_id,
+            rollback_status="rollback_failed",
+            rollback_error=error_msg,
+        )
+        raise HTTPException(status_code=409, detail=error_msg) from None
+
+    updated = store.update_github_code_change_rollback(
+        authenticated.github_user_id,
+        change_id,
+        rollback_status="rolled_back",
+        rollback_error=None,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Code changes were not found.")
+    manifest["rollback_status"] = "rolled_back"
+    manifest["restored_files"] = restored_files
+    _save_manifest(directory, manifest)
+
+    result = _public_record(updated)
+    result["restored_files"] = restored_files
+    result["message"] = "Applied workspace changes were rolled back from verified backups."
+    return result

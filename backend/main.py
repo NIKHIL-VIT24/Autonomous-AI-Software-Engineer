@@ -43,6 +43,10 @@ from .github_code_changes import (
     no_store_code_changes,
     router as github_code_changes_router,
 )
+from .github_workflows import (
+    no_store_github_workflows,
+    router as github_workflows_router,
+)
 from .project_store import (
     canonical_projects_root,
     enumerate_project_files,
@@ -87,6 +91,7 @@ app.include_router(github_repositories_router)
 app.include_router(github_analysis_router)
 app.include_router(issue_analysis_router)
 app.include_router(github_code_changes_router)
+app.include_router(github_workflows_router)
 
 
 @app.middleware("http")
@@ -120,6 +125,11 @@ async def prevent_github_issue_analysis_caching(request, call_next):
 @app.middleware("http")
 async def prevent_github_code_change_caching(request, call_next):
     return await no_store_code_changes(request, call_next)
+
+
+@app.middleware("http")
+async def prevent_github_workflow_caching(request, call_next):
+    return await no_store_github_workflows(request, call_next)
 
 # Generated projects directory
 GENERATED_PROJECTS_DIR = (

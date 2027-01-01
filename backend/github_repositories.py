@@ -343,6 +343,46 @@ def _perform_get(url: str, access_token: str, timeout: float) -> GitHubAPIRespon
     return parsed
 
 
+def _perform_request_json(
+    method: str,
+    url: str,
+    access_token: str,
+    timeout: float,
+    payload: dict[str, Any] | None = None,
+) -> GitHubAPIResponse:
+    if method not in {"POST", "PATCH"}:
+        raise GitHubAPIError("validation_failed")
+    validate_github_api_url(url)
+    # Hard safety invariant: DevPilot must NEVER call GitHub's PR merge endpoint.
+    parsed_path = urllib.parse.urlsplit(url).path.rstrip("/")
+    if re.search(r"/pulls/\d+/merge$", parsed_path, re.IGNORECASE):
+        raise GitHubAPIError("forbidden")
+    body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "User-Agent": "DevPilot-AI",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        method=method,
+    )
+    response = _open_without_error_context(request, timeout)
+    if isinstance(response, GitHubAPIError):
+        raise response
+    try:
+        with response:
+            parsed = _read_response(response)
+    except (OSError, socket.timeout, TimeoutError):
+        parsed = GitHubAPIError("network_error")
+    if isinstance(parsed, GitHubAPIError):
+        raise parsed
+    return parsed
+
+
 def _next_page_url(link_header: str | None) -> str | None:
     if not link_header:
         return None
@@ -411,6 +451,18 @@ class GitHubAPIClient:
         _validate_url_page_size(url)
         return await asyncio.to_thread(
             _perform_get, url, self._access_token, self.timeout
+        )
+
+    async def request_json(
+        self,
+        method: str,
+        url: str,
+        payload: dict[str, Any] | None = None,
+    ) -> GitHubAPIResponse:
+        """Perform one safe, authenticated POST/PATCH (PR merge endpoints strictly blocked)."""
+        validate_github_api_url(url)
+        return await asyncio.to_thread(
+            _perform_request_json, method, url, self._access_token, self.timeout, payload
         )
 
     async def paginate(
