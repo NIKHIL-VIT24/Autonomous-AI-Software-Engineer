@@ -208,6 +208,7 @@ function App() {
         user: data.user || null,
         csrfToken: data.csrf_token || "",
         error: "",
+        notice: "",
       });
       if (data.connected) {
         await Promise.all([loadGithubRepositories(1), loadGithubSelection()]);
@@ -223,7 +224,7 @@ function App() {
         setGithubSelectionNotice("");
       }
     } catch (error) {
-      setGithubAuth({ loading: false, connected: false, user: null, csrfToken: "", error: error.message || "GitHub authentication is unavailable." });
+      setGithubAuth({ loading: false, connected: false, user: null, csrfToken: "", error: error.message || "GitHub authentication is unavailable.", notice: "" });
       setGithubRepositories([]);
       setGithubRepositoriesHasNext(false);
       setGithubSelection(null);
@@ -1464,6 +1465,7 @@ function App() {
           <p>Tasks</p>
 
           <p
+            className={showCodeReview ? "active" : ""}
             onClick={() => {
   setShowCodeReview(true);
   setShowUnitTesting(false);
@@ -2028,7 +2030,7 @@ function App() {
                   onClick={handleRunProject}
                   disabled={runLoading || optimizationApplying}
                 >
-                  {runLoading ? "Running Project..." : "â–¶ Run Project to Verify"}
+                  {runLoading ? "Running Project..." : "▶ Run Project to Verify"}
                 </button>
               </section>
             )}
@@ -2445,11 +2447,11 @@ function App() {
                     "Generated"}
                 </p>
 
-                {testGenerationResult.files?.length > 0 && (
+                {(testGenerationResult.test_files ?? testGenerationResult.files)?.length > 0 && (
                   <>
                     <h3>Generated Test Files</h3>
-                    {testGenerationResult.files.map((file, index) => (
-                      <p key={`${file}-${index}`}>ðŸ“„ {file}</p>
+                    {(testGenerationResult.test_files ?? testGenerationResult.files).map((file, index) => (
+                      <p key={`${typeof file === "string" ? file : file?.filename || index}-${index}`}>📄 {typeof file === "string" ? file : file?.filename || `test_file_${index + 1}.py`}</p>
                     ))}
                   </>
                 )}
@@ -3570,7 +3572,7 @@ function App() {
                             }`}
                             onClick={() => setSelectedFile(file)}
                           >
-                            <span>ðŸ“„</span>
+                            <span>📄</span>
                             {file.file_path}
                           </button>
                         ))}
@@ -3603,7 +3605,7 @@ function App() {
                           onClick={handleRunProject}
                           disabled={runLoading || filesLoading}
                         >
-                          {runLoading ? "Running Project..." : "â–¶ Run Project"}
+                          {runLoading ? "Running Project..." : "▶ Run Project"}
                         </button>
 
                         <p className="run-security-note">
@@ -3699,7 +3701,7 @@ function App() {
                     >
                       {repairLoading
                         ? "Preparing AI Repair..."
-                        : "ðŸ›  Fix with AI"}
+                        : "🛠 Fix with AI"}
                     </button>
 
                     <p>
@@ -3856,7 +3858,7 @@ function App() {
                       >
                         {runLoading
                           ? "Running Again..."
-                          : "â–¶ Run Again & Verify Repair"}
+                          : "▶ Run Again & Verify Repair"}
                       </button>
                     </section>
                   )}

@@ -25,6 +25,7 @@ from .project_store import (
     resolve_project_directory,
     resolve_project_path,
     resolve_storage_path,
+    safe_subprocess_env,
 )
 
 
@@ -832,6 +833,7 @@ def run_project_tests(project_dir: Path) -> dict:
             errors="replace",
             timeout=PYTEST_TIMEOUT,
             shell=False,
+            env=safe_subprocess_env(),
         )
     except subprocess.TimeoutExpired as error:
         return {

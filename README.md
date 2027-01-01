@@ -76,11 +76,15 @@ This project aims to automate parts of the software development workflow using A
 
 
 
-Currently in the initial development phase.
+Active development (P0 stabilization complete; P1–P4 in progress).
 
+Verified foundation includes:
+- FastAPI backend (41 OpenAPI paths / 44 HTTP operations) with Gemini AI integration
+- React + Vite dashboard with project planning, generation, explorer, execution, debugging, auto-repair with verification/rollback, code review, optimization, security scanning, dependency analysis, unit testing, and project health
+- GitHub App OAuth (PKCE, encrypted SQLite storage, CSRF, Windows ACL readback verification), repository listing/selection, repository analysis, AI issue analysis/planning, and isolated local code-change previews (mock-tested; requires local `.env` GitHub App credentials for live use)
+- Automated pytest suite scoped via `pytest.ini` (`pytest -q`)
 
-
-The project requirements, architecture, and GitHub repository have been created.
+See `GITHUB_AUTH_STAGE1.md` and `STAGE1_SECURITY_AUDIT.md` for authentication setup and security audit notes.
 
 
 

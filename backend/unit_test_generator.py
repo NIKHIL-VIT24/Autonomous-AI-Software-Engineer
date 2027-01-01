@@ -19,6 +19,7 @@ from .project_store import (
     normalize_project_id,
     resolve_project_directory,
     resolve_project_path,
+    safe_subprocess_env,
 )
 from .findings import deduplicate_findings
 
@@ -721,6 +722,8 @@ async def run_unit_tests(
         *[str(path) for path in test_files],
         "-v",
         "--tb=short",
+        "-p",
+        "no:cacheprovider",
         f"--junitxml={report_path}"
     ]
 
@@ -731,7 +734,11 @@ async def run_unit_tests(
             cwd=str(project_dir),
             capture_output=True,
             text=True,
-            timeout=PYTEST_TIMEOUT
+            encoding="utf-8",
+            errors="replace",
+            timeout=PYTEST_TIMEOUT,
+            shell=False,
+            env=safe_subprocess_env(),
         )
 
         test_results = parse_junit_report(

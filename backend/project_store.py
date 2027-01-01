@@ -337,6 +337,32 @@ def enumerate_project_files(
     )
 
 
+def safe_subprocess_env() -> dict[str, str]:
+    """Return a minimal environment allowlist for untrusted child processes.
+
+    Prevents leaking application secrets such as GEMINI_API_KEY, GitHub OAuth
+    credentials, encryption keys, or session config into generated code or tests.
+    """
+    allowed_keys = (
+        "PATH",
+        "PATHEXT",
+        "COMSPEC",
+        "SYSTEMROOT",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+    )
+    env = {
+        key: os.environ[key]
+        for key in allowed_keys
+        if key in os.environ
+    }
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
 def directory_tree_contains_link(directory: Path | str) -> bool:
     """Check a tree without following links (useful before invoking pytest)."""
     root = Path(directory)

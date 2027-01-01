@@ -437,7 +437,10 @@ async def create_issue_plan(
         raise HTTPException(status_code=502, detail="Repository context failed validation.") from None
     try:
         plan = await analyze_issue(issue, overview, structure)
-    except Exception:
+    except HTTPException:
+        raise
+    except Exception as error:
+        print(f"AI issue planning failed: {type(error).__name__}", flush=True)
         raise HTTPException(status_code=502, detail="AI issue planning is unavailable.") from None
     plan_id = uuid.uuid4().hex
     plan_json = json.dumps(plan, ensure_ascii=True, separators=(",", ":"))

@@ -7,7 +7,12 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from .project_store import normalize_project_id, resolve_project_directory, resolve_project_path
+from .project_store import (
+    normalize_project_id,
+    resolve_project_directory,
+    resolve_project_path,
+    safe_subprocess_env,
+)
 
 router = APIRouter()
 
@@ -44,14 +49,7 @@ def run_project(project_id: str, request: RunRequest):
             detail="This project does not contain a main.py file."
         )
 
-    safe_environment = {
-        "PATH": os.environ.get("PATH", ""),
-        "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
-        "WINDIR": os.environ.get("WINDIR", ""),
-        "TEMP": os.environ.get("TEMP", ""),
-        "TMP": os.environ.get("TMP", ""),
-        "PYTHONIOENCODING": "utf-8",
-    }
+    safe_environment = safe_subprocess_env()
 
     try:
         result = subprocess.run(

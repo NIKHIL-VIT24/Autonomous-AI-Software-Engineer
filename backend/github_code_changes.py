@@ -392,9 +392,12 @@ def _load_manifest(directory: Path, record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _public_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
-    return {key: manifest[key] for key in (
+    public = {key: manifest[key] for key in (
         "change_id", "repository_id", "issue_number", "plan_id", "analyzed_commit_sha", "status", "changes", "workspace_id"
     )}
+    if "application_error" in manifest:
+        public["application_error"] = manifest["application_error"]
+    return public
 
 
 def _create_workspace_files(directory: Path, changes: list[dict[str, Any]]) -> None:
@@ -654,11 +657,14 @@ async def apply_code_changes(
             store.transition_github_code_change(authenticated.github_user_id, change_id, "failed")
         except AuthStoreError:
             pass
-        manifest["application_error"] = "Application failed. Changes were rolled back where safe."
+        error_message = "Application failed. Changes were rolled back where safe."
+        manifest["application_error"] = error_message
         try:
             failed = store.get_github_code_change(authenticated.github_user_id, change_id)
             if failed:
-                _save_manifest(directory, _load_manifest(directory, failed))
+                failed_manifest = _load_manifest(directory, failed)
+                failed_manifest["application_error"] = error_message
+                _save_manifest(directory, failed_manifest)
         except Exception:
             pass
         raise HTTPException(status_code=409, detail="Code changes could not be applied safely; rollback was attempted.") from None
